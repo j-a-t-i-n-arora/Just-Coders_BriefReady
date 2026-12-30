@@ -1,4 +1,8 @@
 
+import {
+    createClientSession,
+    revokeClientSession,
+} from "../services/analysisService";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMemo, useState } from "react";
 import {
@@ -14,6 +18,7 @@ import type { AnalysisResponse } from "../services/analysisService";
 import "./ReviewQuestionsPage.css";
 
 interface ReviewProject {
+    projectId: string;
     projectName: string;
     clientRequest: string;
     additionalContext: string;
@@ -94,6 +99,17 @@ export default function ReviewQuestionsPage() {
 
     const [sessionModalOpen, setSessionModalOpen] = useState(false);
 
+    const [sessionExpiry, setSessionExpiry] = useState(7);
+    const [createdSession, setCreatedSession] = useState<{
+        id: string;
+        accessToken: string;
+        expiresAt: string;
+    } | null>(null);
+    const [isCreatingSession, setIsCreatingSession] = useState(false);
+    const [sessionError, setSessionError] = useState("");
+
+    const [sessionLinkCopied, setSessionLinkCopied] = useState(false);
+
     const toggleQuestion = (index: number) => {
         setSelectedQuestions((previous) =>
             previous.includes(index)
@@ -109,6 +125,60 @@ export default function ReviewQuestionsPage() {
     const selectAllQuestions = () => {
         setSelectedQuestions(questions.map((_, index) => index));
     };
+
+    const handleCreateSession = async () => {
+        if (!project?.projectId || selectedQuestions.length === 0) {
+            setSessionError("Please select at least one question.");
+            return;
+        }
+
+        setIsCreatingSession(true);
+        setSessionError("");
+
+        try {
+            const result = await createClientSession(
+                project.projectId,
+                sessionExpiry
+            );
+
+            setCreatedSession({
+                id: result.session.id,
+                accessToken: result.access_token,
+                expiresAt: result.session.expires_at,
+            });
+        } catch (error) {
+            setSessionError(
+                error instanceof Error
+                    ? error.message
+                    : "Unable to create private session."
+            );
+        } finally {
+            setIsCreatingSession(false);
+        }
+    };
+
+    const handleRevokeSession = async () => {
+        if (!project?.projectId || !createdSession?.id) return;
+
+        try {
+            await revokeClientSession(project.projectId, createdSession.id);
+            setCreatedSession(null);
+            setSessionLinkCopied(false);
+            setSessionError("");
+        } catch (error) {
+            setSessionError(
+                error instanceof Error
+                    ? error.message
+                    : "Unable to revoke private session."
+            );
+        }
+    };
+
+    const clientSessionLink = createdSession
+        ? `${window.location.origin}/client-session?token=${encodeURIComponent(
+            createdSession.accessToken
+        )}`
+        : "";
 
     if (!project?.analysis) {
         return (
@@ -368,11 +438,18 @@ export default function ReviewQuestionsPage() {
 
                         <div className="private-session-expiry">
                             <label htmlFor="session-expiry">Session link expiry</label>
-                            <select id="session-expiry" defaultValue="7">
-                                <option value="1">1 day</option>
-                                <option value="3">3 days</option>
-                                <option value="7">7 days</option>
-                                <option value="14">14 days</option>
+                            <select
+                                id="session-expiry"
+                                value={sessionExpiry}
+                                onChange={(event) =>
+                                    setSessionExpiry(Number(event.target.value))
+                                }
+                            >
+                                <option value={1}>1 day</option>
+                                <option value={3}>3 days</option>
+                                <option value={7}>7 days</option>
+                                <option value={14}>14 days</option>
+                                <option value={30}>30 days</option>
                             </select>
                         </div>
 
@@ -392,20 +469,66 @@ export default function ReviewQuestionsPage() {
                                 ))}
                         </div>
 
-                        <div className="private-session-notice">
-                            <FileQuestion size={17} />
-                            <span>
-                                The secure shareable link will be generated when the
-                                session API is connected.
-                            </span>
-                        </div>
+                        {createdSession ? (
+                            <div className="private-session-notice">
+                                <FileQuestion size={17} />
+                                <span>Private session created. Share this link with your client:</span>
+
+                                <input
+                                    type="text"
+                                    value={clientSessionLink}
+                                    readOnly
+                                    aria-label="Private client session link"
+                                />
+
+                                <button
+                                    type="button"
+                                    onClick={async () => {
+                                        try {
+                                            await navigator.clipboard.writeText(clientSessionLink);
+                                            setSessionLinkCopied(true);
+                                        } catch {
+                                            setSessionError("Unable to copy link. Please copy it manually.");
+                                        }
+                                    }}
+                                >
+                                    {sessionLinkCopied ? "Copied!" : "Copy Link"}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    className="private-session-revoke-button"
+                                    onClick={handleRevokeSession}
+                                >
+                                    Revoke Session
+                                </button>
+                            </div>
+                        ) : (
+                            <div className="private-session-notice">
+                                <FileQuestion size={17} />
+                                <span>
+                                    Create a secure private session to generate a shareable link.
+                                </span>
+                            </div>
+                        )}
 
                         <button
                             className="private-session-done-button"
-                            onClick={() => setSessionModalOpen(false)}
+                            onClick={handleCreateSession}
+                            disabled={isCreatingSession || !!createdSession}
                         >
-                            Got it
+                            {isCreatingSession
+                                ? "Creating session..."
+                                : createdSession
+                                    ? "Session created"
+                                    : "Create private link"}
                         </button>
+
+                        {sessionError && (
+                            <p className="session-error" role="alert">
+                                {sessionError}
+                            </p>
+                        )}
                     </section>
                 </div>
             )}

@@ -1,7 +1,9 @@
 
+
 import { useState } from "react";
 import {
   analyseProject,
+  createProject,
   type AnalysisDomain,
 } from "../services/analysisService";
 import {
@@ -54,16 +56,21 @@ async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
   };
 
   try {
-    const result = await analyseProject({
-      project_name: projectName.trim(),
-      original_request: clientRequest.trim(),
-      additional_context: additionalContext.trim(),
-      domain: domainMap[domain] ?? "Other",
-    });
+    const projectData = {
+  project_name: projectName.trim(),
+  original_request: clientRequest.trim(),
+  additional_context: additionalContext.trim(),
+  domain: domainMap[domain] ?? "Other",
+};
+
+const createdProject = await createProject(projectData);
+
+const result = await analyseProject(projectData);
 
     navigate("/analysis", {
       state: {
         projectName: projectName.trim(),
+        projectId: createdProject.project.id,
         clientRequest: clientRequest.trim(),
         additionalContext: additionalContext.trim(),
         domain: domainMap[domain] ?? "Other",

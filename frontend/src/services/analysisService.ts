@@ -10,6 +10,17 @@ export interface AnalysisRequest {
   domain: AnalysisDomain;
 }
 
+export interface CreateProjectResponse {
+  message: string;
+  project: {
+    id: string;
+    project_name: string;
+    original_request: string;
+    additional_context?: string | null;
+    domain: AnalysisDomain;
+  };
+}
+
 export interface Requirement {
   requirement: string;
   status: "Confirmed" | "Unclear" | "Missing";
@@ -62,6 +73,27 @@ export interface AnalysisResponse {
   coverage: RequirementCoverage;
 }
 
+export async function createProject(
+  data: AnalysisRequest
+): Promise<CreateProjectResponse> {
+  const response = await fetch(`${API_BASE_URL}/projects`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(data),
+  });
+
+  if (!response.ok) {
+    const errorMessage = await response.text();
+    throw new Error(
+      errorMessage || `Project creation failed (${response.status})`
+    );
+  }
+
+  return response.json() as Promise<CreateProjectResponse>;
+}
+
 export async function analyseProject(
   data: AnalysisRequest
 ): Promise<AnalysisResponse> {
@@ -81,4 +113,93 @@ export async function analyseProject(
   }
 
   return response.json() as Promise<AnalysisResponse>;
+}
+
+export async function updateProjectAnalysis(
+  projectId: string,
+  analysis: AnalysisResponse
+): Promise<string> {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${projectId}/analysis`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(analysis),
+    }
+  );
+
+  if (!response.ok) {
+    const errorMessage = await response.text();
+    throw new Error(
+      errorMessage || `Analysis update failed (${response.status})`
+    );
+  }
+
+  return response.json() as Promise<string>;
+}
+
+export interface ClientSessionResponse {
+  message: string;
+  session: {
+    id: string;
+    project_id: string;
+    status: string;
+    expires_at: string;
+    created_at: string;
+  };
+  access_token: string;
+  token_type: string;
+}
+
+export async function createClientSession(
+  projectId: string,
+  lifetimeDays: number
+): Promise<ClientSessionResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${projectId}/client-sessions`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        lifetime_days: lifetimeDays,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const errorMessage = await response.text();
+    throw new Error(
+      errorMessage || `Session creation failed (${response.status})`
+    );
+  }
+
+  return response.json() as Promise<ClientSessionResponse>;
+}
+
+export async function revokeClientSession(
+  projectId: string,
+  sessionId: string
+): Promise<string> {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${projectId}/client-sessions/${sessionId}/revoke`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    }
+  );
+
+  if (!response.ok) {
+    const errorMessage = await response.text();
+    throw new Error(
+      errorMessage || `Session revocation failed (${response.status})`
+    );
+  }
+
+  return response.json() as Promise<string>;
 }

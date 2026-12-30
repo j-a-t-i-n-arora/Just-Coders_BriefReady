@@ -11,10 +11,15 @@ import {
   Pencil,
   Sparkles,
 } from "lucide-react";
-import type { AnalysisResponse, Requirement } from "../services/analysisService";
+import {
+  updateProjectAnalysis,
+  type AnalysisResponse,
+  type Requirement,
+} from "../services/analysisService";
 import "./AnalysisPage.css";
 
 interface AnalysisPageState {
+  projectId: string;
   projectName: string;
   clientRequest: string;
   additionalContext: string;
@@ -226,6 +231,7 @@ export default function AnalysisPage() {
           <Link
             to="/review-questions"
             state={{
+              projectId: project.projectId,
               projectName: project.projectName,
               clientRequest: project.clientRequest,
               additionalContext: project.additionalContext,
@@ -845,7 +851,7 @@ export default function AnalysisPage() {
                   !editForm.requirement.trim() ||
                   !editForm.reason.trim()
                 }
-                onClick={() => {
+                onClick={async () => {
                   if (!editingRequirement) return;
 
                   const updatedRequirement: Requirement = {
@@ -858,45 +864,78 @@ export default function AnalysisPage() {
                       editForm.clarification_question.trim() || null,
                   };
 
-                  setCurrentAnalysis((previous) => {
-                    const confirmed = previous.confirmed.filter(
-                      (item) => item !== editingRequirement
-                    );
-                    const unclear = previous.unclear.filter(
-                      (item) => item !== editingRequirement
-                    );
-                    const missing = previous.missing.filter(
-                      (item) => item !== editingRequirement
-                    );
+                  const confirmed = currentAnalysis.confirmed.filter(
+                    (item) => item !== editingRequirement
+                  );
 
-                    return {
-                      ...previous,
-                      confirmed:
-                        editForm.status === "Confirmed"
-                          ? [...confirmed, updatedRequirement]
-                          : confirmed,
-                      unclear:
-                        editForm.status === "Unclear"
-                          ? [...unclear, updatedRequirement]
-                          : unclear,
-                      missing:
-                        editForm.status === "Missing"
-                          ? [...missing, updatedRequirement]
-                          : missing,
-                    };
-                  });
+                  const unclear = currentAnalysis.unclear.filter(
+                    (item) => item !== editingRequirement
+                  );
 
-                  setEditedRequirements((previous) => {
-                    const key = editingRequirement.source_quote ||
-                      editingRequirement.requirement;
+                  const missing = currentAnalysis.missing.filter(
+                    (item) => item !== editingRequirement
+                  );
 
-                    return previous.includes(key)
-                      ? previous
-                      : [...previous, key];
-                  });
-                  setActiveFilter(editForm.status);
-                  setSelectedRequirement(editingRequirement.source_quote);
-                  setEditingRequirement(null);
+                  const nextConfirmed =
+                    editForm.status === "Confirmed"
+                      ? [...confirmed, updatedRequirement]
+                      : confirmed;
+
+                  const nextUnclear =
+                    editForm.status === "Unclear"
+                      ? [...unclear, updatedRequirement]
+                      : unclear;
+
+                  const nextMissing =
+                    editForm.status === "Missing"
+                      ? [...missing, updatedRequirement]
+                      : missing;
+
+                  const totalRequirements =
+                    nextConfirmed.length + nextUnclear.length + nextMissing.length;
+
+                  const updatedAnalysis: AnalysisResponse = {
+                    ...currentAnalysis,
+                    confirmed: nextConfirmed,
+                    unclear: nextUnclear,
+                    missing: nextMissing,
+                    coverage: {
+                      total_requirements: totalRequirements,
+                      confirmed_count: nextConfirmed.length,
+                      unclear_count: nextUnclear.length,
+                      missing_count: nextMissing.length,
+                      coverage_percentage:
+                        totalRequirements > 0
+                          ? Math.round((nextConfirmed.length / totalRequirements) * 100)
+                          : 0,
+                    },
+                  };
+
+                  try {
+                    await updateProjectAnalysis(project.projectId, updatedAnalysis);
+
+                    setCurrentAnalysis(updatedAnalysis);
+
+                    setEditedRequirements((previous) => {
+                      const key =
+                        editingRequirement.source_quote ||
+                        editingRequirement.requirement;
+
+                      return previous.includes(key)
+                        ? previous
+                        : [...previous, key];
+                    });
+
+                    setActiveFilter(editForm.status);
+                    setSelectedRequirement(editingRequirement.source_quote);
+                    setEditingRequirement(null);
+                  } catch (error) {
+                    window.alert(
+                      error instanceof Error
+                        ? error.message
+                        : "Unable to save analysis changes."
+                    );
+                  }
                 }}
               >
                 Save changes
