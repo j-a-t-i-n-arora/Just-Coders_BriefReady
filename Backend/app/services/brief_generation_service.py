@@ -268,6 +268,63 @@ def build_project_brief(project_id: str) -> dict:
     # as confirmed scope in the generated brief.
     confirmed_requirements = requirement_sections["confirmed"]
 
+    domain = project.get("domain") or "Other"
+    domain_guidance = {
+        "Web": {
+            "focus_areas": [
+                "Page and navigation structure",
+                "Responsive behaviour and supported browsers",
+                "Content management and content responsibilities",
+                "Forms, integrations and data handling",
+                "Accessibility, SEO and performance",
+                "Hosting, deployment and maintenance",
+            ],
+            "acceptance_criteria_examples": [
+                "Agreed pages and navigation are implemented and reviewed.",
+                "Layouts are checked at the agreed viewport sizes and browsers.",
+                "Forms and agreed integrations pass their defined test cases.",
+                "Accessibility and performance targets are agreed before sign-off.",
+            ],
+        },
+        "Mobile": {
+            "focus_areas": [
+                "Target platforms and supported device versions",
+                "Screen flows and navigation",
+                "Device permissions and hardware features",
+                "Authentication, data storage and security",
+                "Offline behaviour and push notifications, if required",
+                "Testing and app-store distribution responsibilities",
+            ],
+            "acceptance_criteria_examples": [
+                "Agreed user flows work on the target platforms and devices.",
+                "Permission prompts and device features behave as approved.",
+                "Offline and notification behaviour is tested when included in scope.",
+                "Release and store-submission responsibilities are agreed.",
+            ],
+        },
+        "Branding": {
+            "focus_areas": [
+                "Target audience, positioning and brand personality",
+                "Logo and visual identity deliverables",
+                "Colour palette and typography",
+                "Brand guidelines and usage rules",
+                "Required applications such as social, print or digital assets",
+                "Editable source files, formats and handover",
+            ],
+            "acceptance_criteria_examples": [
+                "Approved identity assets match the confirmed creative direction.",
+                "Required logo variations and file formats are supplied.",
+                "Colour and typography specifications are documented.",
+                "Agreed brand applications and handover files are delivered.",
+            ],
+        },
+    }.get(domain, {
+        "focus_areas": ["Confirm the project-specific scope and delivery context."],
+        "acceptance_criteria_examples": [
+            "Acceptance criteria must be defined and confirmed by the project creator and client."
+        ],
+    })
+
     unresolved_requirements = (
         requirement_sections["unclear"]
         + requirement_sections["missing"]
@@ -283,6 +340,19 @@ def build_project_brief(project_id: str) -> dict:
             ),
             "additional_context": project.get(
                 "additional_context"
+            ),
+        },
+
+        "domain_delivery_guidance": {
+            "domain": domain,
+            "focus_areas": domain_guidance["focus_areas"],
+            "acceptance_criteria_examples": domain_guidance[
+                "acceptance_criteria_examples"
+            ],
+            "note": (
+                "These are domain-specific planning prompts, not "
+                "automatically approved requirements. Confirm applicability "
+                "with the client before adding them to agreed scope."
             ),
         },
 
@@ -407,3 +477,306 @@ def generate_and_save_project_brief(
         ),
         "brief_content": saved_brief.get("brief_content"),
     }
+
+
+# ==================================================
+# 7. FETCH LATEST SAVED BRIEF FOR EXPORT
+# ==================================================
+
+def get_latest_saved_brief(project_id: str) -> dict:
+    """Fetch the newest saved brief version for a project."""
+    project = get_project_details(project_id)
+
+    response = (
+        supabase.table("generated_briefs")
+        .select("id, project_id, brief_content, version, approval_status, created_at")
+        .eq("project_id", project_id)
+        .order("version", desc=True)
+        .limit(1)
+        .execute()
+    )
+
+    if not response.data:
+        raise ValueError("No generated brief found for this project.")
+
+    saved = response.data[0]
+    content = saved.get("brief_content")
+    if not isinstance(content, dict):
+        raise ValueError("The saved brief content is invalid.")
+
+    return {
+        **saved,
+        "project_name": project.get("project_name") or "BriefReady Project",
+    }
+
+
+# ==================================================
+# 8. DOCUMENT FORMATTING HELPERS
+# ==================================================
+
+def _display_label(value: str) -> str:
+    return value.replace("_", " ").strip().title()
+
+
+def _flatten_value(value: Any) -> str:
+    if value is None:
+        return "Not provided"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    return ""
+
+
+def _add_docx_value(document, label: str, value: Any, level: int = 0):
+    """Recursively add JSON-like brief content to a Word document."""
+    from docx.shared import Pt
+
+    if isinstance(value, dict):
+        if label:
+            document.add_heading(label, level=min(max(level, 1), 3))
+        for key, child in value.items():
+            _add_docx_value(document, _display_label(str(key)), child, level + 1)
+    elif isinstance(value, list):
+        if label:
+            document.add_heading(label, level=min(max(level, 1), 3))
+        if not value:
+            document.add_paragraph("None recorded.")
+        for item in value:
+            if isinstance(item, dict):
+                paragraph = document.add_paragraph(style="List Bullet")
+                paragraph.add_run(
+                    item.get("requirement")
+                    or item.get("deliverable")
+                    or item.get("description")
+                    or "Item"
+                ).bold = True
+                for key, child in item.items():
+                    if key in {"requirement", "deliverable", "description"}:
+                        continue
+                    if isinstance(child, (dict, list)):
+                        _add_docx_value(document, _display_label(str(key)), child, level + 1)
+                    else:
+                        paragraph.add_run(
+                            f"\n{_display_label(str(key))}: {_flatten_value(child)}"
+                        )
+            elif isinstance(item, (dict, list)):
+                _add_docx_value(document, "", item, level + 1)
+            else:
+                document.add_paragraph(_flatten_value(item), style="List Bullet")
+    else:
+        paragraph = document.add_paragraph()
+        if label:
+            run = paragraph.add_run(f"{label}: ")
+            run.bold = True
+        paragraph.add_run(_flatten_value(value))
+
+
+# ==================================================
+# 9. RENDER SAVED BRIEF AS EDITABLE DOCX
+# ==================================================
+
+def render_brief_docx(brief_content: dict) -> bytes:
+    """Render structured saved brief content into an editable DOCX file."""
+    from io import BytesIO
+    from docx import Document
+    from docx.shared import Inches, Pt
+
+    if not isinstance(brief_content, dict):
+        raise ValueError("The saved brief content is invalid.")
+
+    document = Document()
+    section = document.sections[0]
+    section.top_margin = Inches(0.7)
+    section.bottom_margin = Inches(0.7)
+
+    styles = document.styles
+    styles["Normal"].font.name = "Aptos"
+    styles["Normal"].font.size = Pt(10)
+
+    overview = brief_content.get("project_overview") or {}
+    project_name = overview.get("project_name") or "Project Brief"
+    document.add_heading(str(project_name), 0)
+    document.add_paragraph("BriefReady — Project Brief")
+    document.add_paragraph(
+        f"Domain: {overview.get('domain') or 'Not specified'}"
+    )
+
+    # Keep the approved/agreed scope and unresolved items visibly separate.
+    ordered_sections = [
+        ("Project Overview", {
+            key: value for key, value in overview.items()
+            if key not in {"project_name", "domain"}
+        }),
+        ("Agreed Scope", brief_content.get("agreed_scope", {})),
+        ("Deliverables Checklist", brief_content.get("deliverables_checklist", [])),
+        ("Client Discovery", brief_content.get("client_discovery", {})),
+        ("Unresolved Requirements", brief_content.get("unresolved_requirements", {})),
+        ("Contradictions", brief_content.get("contradictions", [])),
+        ("Potential Conflicts", brief_content.get("potential_conflicts", [])),
+        ("Approval Information", brief_content.get("approval_information", {})),
+    ]
+
+    for heading, content in ordered_sections:
+        document.add_heading(heading, level=1)
+        if isinstance(content, dict):
+            for key, value in content.items():
+                _add_docx_value(document, _display_label(str(key)), value, 2)
+        else:
+            _add_docx_value(document, "", content, 2)
+
+    buffer = BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+# ==================================================
+# 10. RENDER SAVED BRIEF AS PDF
+# ==================================================
+
+def render_brief_pdf(brief_content: dict) -> bytes:
+    """Render structured saved brief content into a readable PDF file."""
+    from io import BytesIO
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (
+        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
+    )
+
+    if not isinstance(brief_content, dict):
+        raise ValueError("The saved brief content is invalid.")
+
+    buffer = BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+        title=str(
+            (brief_content.get("project_overview") or {}).get(
+                "project_name", "BriefReady Project Brief"
+            )
+        ),
+        author="BriefReady",
+    )
+
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(
+        name="BriefSection",
+        parent=styles["Heading1"],
+        fontSize=15,
+        leading=19,
+        spaceBefore=12,
+        spaceAfter=7,
+        textColor=colors.HexColor("#20324A"),
+    ))
+    styles.add(ParagraphStyle(
+        name="BriefSubsection",
+        parent=styles["Heading2"],
+        fontSize=11,
+        leading=14,
+        spaceBefore=7,
+        spaceAfter=4,
+    ))
+    styles.add(ParagraphStyle(
+        name="BriefBody",
+        parent=styles["BodyText"],
+        fontSize=9,
+        leading=12,
+        alignment=TA_LEFT,
+        spaceAfter=4,
+    ))
+
+    story = []
+    overview = brief_content.get("project_overview") or {}
+    title = escape(str(overview.get("project_name") or "Project Brief"))
+    story.append(Paragraph(title, styles["Title"]))
+    story.append(Paragraph("BriefReady — Project Brief", styles["BriefBody"]))
+    story.append(Paragraph(
+        f"Domain: {escape(str(overview.get('domain') or 'Not specified'))}",
+        styles["BriefBody"],
+    ))
+    story.append(Spacer(1, 8))
+
+    def add_value(label: str, value: Any, depth: int = 0):
+        if isinstance(value, dict):
+            if label:
+                story.append(Paragraph(
+                    escape(label), styles["BriefSubsection"]
+                ))
+            for key, child in value.items():
+                add_value(_display_label(str(key)), child, depth + 1)
+        elif isinstance(value, list):
+            if label:
+                story.append(Paragraph(
+                    escape(label), styles["BriefSubsection"]
+                ))
+            if not value:
+                story.append(Paragraph("None recorded.", styles["BriefBody"]))
+            for item in value:
+                if isinstance(item, dict):
+                    primary = (
+                        item.get("requirement")
+                        or item.get("deliverable")
+                        or item.get("description")
+                    )
+                    if primary:
+                        story.append(Paragraph(
+                            "• " + escape(str(primary)),
+                            styles["BriefBody"],
+                        ))
+                    for key, child in item.items():
+                        if key in {"requirement", "deliverable", "description"}:
+                            continue
+                        if isinstance(child, (dict, list)):
+                            add_value(_display_label(str(key)), child, depth + 1)
+                        else:
+                            story.append(Paragraph(
+                                f"<b>{escape(_display_label(str(key)))}</b>: "
+                                f"{escape(_flatten_value(child))}",
+                                styles["BriefBody"],
+                            ))
+                elif isinstance(item, (dict, list)):
+                    add_value("", item, depth + 1)
+                else:
+                    story.append(Paragraph(
+                        "• " + escape(_flatten_value(item)),
+                        styles["BriefBody"],
+                    ))
+        else:
+            story.append(Paragraph(
+                f"<b>{escape(label)}:</b> {escape(_flatten_value(value))}"
+                if label else escape(_flatten_value(value)),
+                styles["BriefBody"],
+            ))
+
+    ordered_sections = [
+        ("Project Overview", {
+            key: value for key, value in overview.items()
+            if key not in {"project_name", "domain"}
+        }),
+        ("Agreed Scope", brief_content.get("agreed_scope", {})),
+        ("Deliverables Checklist", brief_content.get("deliverables_checklist", [])),
+        ("Client Discovery", brief_content.get("client_discovery", {})),
+        ("Unresolved Requirements", brief_content.get("unresolved_requirements", {})),
+        ("Contradictions", brief_content.get("contradictions", [])),
+        ("Potential Conflicts", brief_content.get("potential_conflicts", [])),
+        ("Approval Information", brief_content.get("approval_information", {})),
+    ]
+
+    for heading, content in ordered_sections:
+        story.append(Paragraph(escape(heading), styles["BriefSection"]))
+        if isinstance(content, dict):
+            for key, value in content.items():
+                add_value(_display_label(str(key)), value, 1)
+        else:
+            add_value("", content, 1)
+
+    document.build(story)
+    return buffer.getvalue()

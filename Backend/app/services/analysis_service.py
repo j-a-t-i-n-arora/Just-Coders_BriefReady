@@ -199,6 +199,22 @@ ORIGINAL CLIENT REQUEST:
 ADDITIONAL CONTEXT:
 {additional_context or "None provided."}
 
+DOMAIN-SPECIFIC REVIEW GUIDANCE:
+- Web: consider page and navigation structure, responsive behaviour,
+  content management, forms, accessibility, SEO, performance,
+  integrations, hosting and browser support where relevant.
+- Mobile: consider target platforms, device support, navigation,
+  offline needs, notifications, permissions, authentication,
+  app-store distribution and device-specific behaviour where relevant.
+- Branding: consider brand strategy, target audience, positioning,
+  brand personality, logo needs, colour and typography, visual identity
+  assets, usage rules and required brand applications where relevant.
+- Other: use only the context explicitly supplied by the client.
+
+These are discovery areas, not facts or automatically required scope.
+Classify an item as Missing only when it is genuinely important to
+the described project. Do not add every checklist item automatically.
+
 Analyse the original request.
 
 Identify:
