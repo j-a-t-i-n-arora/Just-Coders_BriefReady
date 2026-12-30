@@ -1236,3 +1236,223 @@
   border-radius: 4px;
   box-shadow: 0 0 0 3px rgba(67, 134, 106, 0.12);
 }
+
+/* Edit Requirement Modal */
+
+.edit-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(5px);
+}
+
+.edit-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 18px;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.2);
+}
+
+.edit-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 26px 28px 20px;
+  border-bottom: 1px solid #edf0f2;
+}
+
+.edit-modal-header h2 {
+  margin: 7px 0 5px;
+  color: #172b25;
+  font-size: 23px;
+}
+
+.edit-modal-header p {
+  margin: 0;
+  color: #78847f;
+  font-size: 13px;
+}
+
+.edit-modal-close {
+  border: 0;
+  background: #f3f5f4;
+  color: #52615a;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.edit-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+  padding: 24px 28px;
+}
+
+.edit-modal-body label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #34443c;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.edit-modal-body input,
+.edit-modal-body select,
+.edit-modal-body textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px;
+  border: 1px solid #dfe6e1;
+  border-radius: 9px;
+  background: #fff;
+  color: #26362e;
+  font: inherit;
+  font-weight: 400;
+  outline: none;
+}
+
+.edit-modal-body textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.edit-modal-body input:focus,
+.edit-modal-body select:focus,
+.edit-modal-body textarea:focus {
+  border-color: #43866a;
+  box-shadow: 0 0 0 3px rgba(67, 134, 106, 0.1);
+}
+
+.edit-evidence-note {
+  display: flex;
+  gap: 11px;
+  padding: 14px;
+  border: 1px solid #e4ebe6;
+  border-radius: 10px;
+  background: #f7faf8;
+  color: #43866a;
+}
+
+.edit-evidence-note strong {
+  color: #34443c;
+  font-size: 12px;
+}
+
+.edit-evidence-note p {
+  margin: 6px 0;
+  color: #56645d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.edit-evidence-note span {
+  color: #87938c;
+  font-size: 11px;
+}
+
+.edit-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 17px 28px 22px;
+  border-top: 1px solid #edf0f2;
+}
+
+.edit-cancel-button,
+.edit-save-button {
+  padding: 10px 17px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.edit-cancel-button {
+  border: 1px solid #dfe6e1;
+  background: #fff;
+  color: #52615a;
+}
+
+.edit-save-button {
+  border: 1px solid #36785b;
+  background: #36785b;
+  color: #fff;
+}
+
+.edit-save-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Finding card actions */
+
+.finding-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+
+.edit-finding-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid #e0e8e2;
+  border-radius: 7px;
+  background: #fff;
+  color: #47765e;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.edit-finding-button:hover {
+  background: #f1f7f3;
+  border-color: #9bbba7;
+}
+
+@media (max-width: 600px) {
+  .edit-modal-overlay {
+    padding: 12px;
+  }
+
+  .edit-modal-header,
+  .edit-modal-body {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .edit-modal-footer {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+}
+
+.creator-edited-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  padding: 4px 8px;
+  border: 1px solid #d7e8dc;
+  border-radius: 6px;
+  background: #f0f7f2;
+  color: #397454;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}

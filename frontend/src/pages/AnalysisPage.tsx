@@ -8,6 +8,7 @@ import {
   CircleAlert,
   CircleHelp,
   FileText,
+  Pencil,
   Sparkles,
 } from "lucide-react";
 import type { AnalysisResponse, Requirement } from "../services/analysisService";
@@ -110,6 +111,19 @@ export default function AnalysisPage() {
 
   const [selectedRequirement, setSelectedRequirement] =
   useState<string | null>(null);
+  const [editingRequirement, setEditingRequirement] =
+  useState<Requirement | null>(null);
+
+  const [editedRequirements, setEditedRequirements] =
+  useState<string[]>([]);
+
+const [editForm, setEditForm] = useState({
+  requirement: "",
+  status: "Confirmed" as StatusFilter,
+  reason: "",
+  priority: "Medium" as Requirement["priority"],
+  clarification_question: "",
+});
 
   const [selectedDomain, setSelectedDomain] =
   useState(project?.domain ?? "Web");
@@ -126,23 +140,26 @@ export default function AnalysisPage() {
 
   const { analysis } = project;
 
-  const confirmedCount = analysis.confirmed.length;
-  const unclearCount = analysis.unclear.length;
-  const missingCount = analysis.missing.length;
+  const [currentAnalysis, setCurrentAnalysis] =
+  useState<AnalysisResponse>(analysis);
 
-  const totalRequirements =
-    confirmedCount + unclearCount + missingCount;
+  const confirmedCount = currentAnalysis.confirmed.length;
+const unclearCount = currentAnalysis.unclear.length;
+const missingCount = currentAnalysis.missing.length;
 
-  const coverage =
-    totalRequirements === 0
-      ? 0
-      : Math.round((confirmedCount / totalRequirements) * 100);
+const totalRequirements =
+  confirmedCount + unclearCount + missingCount;
 
-  const findings: Record<StatusFilter, Requirement[]> = {
-    Confirmed: analysis.confirmed,
-    Unclear: analysis.unclear,
-    Missing: analysis.missing,
-  };
+const coverage =
+  totalRequirements === 0
+    ? 0
+    : Math.round((confirmedCount / totalRequirements) * 100);
+
+const findings: Record<StatusFilter, Requirement[]> = {
+  Confirmed: currentAnalysis.confirmed,
+  Unclear: currentAnalysis.unclear,
+  Missing: currentAnalysis.missing,
+};
 
   const activeFindings = findings[activeFilter];
 
@@ -212,20 +229,20 @@ export default function AnalysisPage() {
             <div className="source-text" ref={sourcePanelRef}>
               {renderHighlightedRequest(
   project.clientRequest,
-  analysis,
+currentAnalysis,
   selectedRequirement,
   (quote) => {
     setSelectedRequirement(quote);
 
-    if (analysis.confirmed.some(
+    if (currentAnalysis.confirmed.some(
       (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
     )) {
       setActiveFilter("Confirmed");
-    } else if (analysis.unclear.some(
+    } else if (currentAnalysis.unclear.some(
       (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
     )) {
       setActiveFilter("Unclear");
-    } else if (analysis.missing.some(
+    } else if (currentAnalysis.missing.some(
       (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
     )) {
       setActiveFilter("Missing");
@@ -384,12 +401,42 @@ export default function AnalysisPage() {
               {item.status} requirement
             </span>
             <h3>{item.requirement}</h3>
+            {editedRequirements.includes(
+  item.source_quote || item.requirement
+) && (
+  <span className="creator-edited-badge">
+    <Pencil size={11} />
+    Creator edited
+  </span>
+)}
           </div>
         </div>
 
-        <span className={`priority-tag priority-${item.priority.toLowerCase()}`}>
-          {item.priority}
-        </span>
+        <div className="finding-card-actions">
+  <span className={`priority-tag priority-${item.priority.toLowerCase()}`}>
+    {item.priority}
+  </span>
+
+  <button
+    type="button"
+    className="edit-finding-button"
+    onClick={(event) => {
+      event.stopPropagation();
+
+      setEditingRequirement(item);
+      setEditForm({
+        requirement: item.requirement,
+        status: item.status,
+        reason: item.reason,
+        priority: item.priority,
+        clarification_question: item.clarification_question ?? "",
+      });
+    }}
+  >
+    <Pencil size={13} />
+    Edit
+  </button>
+</div>
       </div>
 
       <p className="finding-reason">{item.reason}</p>
@@ -428,7 +475,241 @@ export default function AnalysisPage() {
 )}
 </div>
 </section>
-</div>
-</div>
-);
+      </div>
+
+      {editingRequirement && (
+        <div
+          className="edit-modal-overlay"
+          onClick={() => {
+  if (!editingRequirement) return;
+
+  const updatedRequirement: Requirement = {
+    ...editingRequirement,
+    requirement: editForm.requirement.trim(),
+    status: editForm.status,
+    reason: editForm.reason.trim(),
+    priority: editForm.priority,
+    clarification_question:
+      editForm.clarification_question.trim() || null,
+  };
+
+  setCurrentAnalysis((previous) => ({
+    ...previous,
+    confirmed: previous.confirmed.filter(
+      (item) => item !== editingRequirement
+    ),
+    unclear: previous.unclear.filter(
+      (item) => item !== editingRequirement
+    ),
+    missing: previous.missing.filter(
+      (item) => item !== editingRequirement
+    ),
+    [editForm.status.toLowerCase()]: [
+      ...previous[
+        editForm.status.toLowerCase() as keyof Pick<
+          AnalysisResponse,
+          "confirmed" | "unclear" | "missing"
+        >
+      ],
+      updatedRequirement,
+    ],
+  }));
+
+  setActiveFilter(editForm.status);
+  setSelectedRequirement(editingRequirement.source_quote);
+  setEditingRequirement(null);
+}}
+        >
+          <section
+            className="edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-modal-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="edit-modal-header">
+              <div>
+                <span className="eyebrow">REVIEW FINDING</span>
+                <h2 id="edit-modal-title">Edit requirement</h2>
+                <p>Correct the AI interpretation before saving.</p>
+              </div>
+
+              <button
+                type="button"
+                className="edit-modal-close"
+                onClick={() => setEditingRequirement(null)}
+                aria-label="Close dialog"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="edit-modal-body">
+              <label>
+                Requirement
+                <input
+                  value={editForm.requirement}
+                  onChange={(event) =>
+                    setEditForm({
+                      ...editForm,
+                      requirement: event.target.value,
+                    })
+                  }
+                />
+              </label>
+
+              <label>
+                Classification
+                <select
+                  value={editForm.status}
+                  onChange={(event) =>
+                    setEditForm({
+                      ...editForm,
+                      status: event.target.value as StatusFilter,
+                    })
+                  }
+                >
+                  <option value="Confirmed">Confirmed</option>
+                  <option value="Unclear">Unclear</option>
+                  <option value="Missing">Missing</option>
+                </select>
+              </label>
+
+              <label>
+                Explanation
+                <textarea
+                  rows={3}
+                  value={editForm.reason}
+                  onChange={(event) =>
+                    setEditForm({
+                      ...editForm,
+                      reason: event.target.value,
+                    })
+                  }
+                />
+              </label>
+
+              <div className="edit-evidence-note">
+                <FileText size={15} />
+                <div>
+                  <strong>Original source evidence</strong>
+                  <p>
+                    {editingRequirement.source_quote ||
+                      "No direct source evidence. This requirement was identified as missing."}
+                  </p>
+                  <span>Source evidence is read-only.</span>
+                </div>
+              </div>
+
+              <label>
+                Priority
+                <select
+                  value={editForm.priority}
+                  onChange={(event) =>
+                    setEditForm({
+                      ...editForm,
+                      priority: event.target.value as Requirement["priority"],
+                    })
+                  }
+                >
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+              </label>
+
+              <label>
+                Clarification question
+                <textarea
+                  rows={2}
+                  value={editForm.clarification_question}
+                  onChange={(event) =>
+                    setEditForm({
+                      ...editForm,
+                      clarification_question: event.target.value,
+                    })
+                  }
+                  placeholder="Add a question if clarification is needed..."
+                />
+              </label>
+            </div>
+
+            <div className="edit-modal-footer">
+              <button
+                type="button"
+                className="edit-cancel-button"
+                onClick={() => setEditingRequirement(null)}
+              >
+                Cancel
+              </button>
+
+              <button
+  type="button"
+  className="edit-save-button"
+  disabled={
+    !editForm.requirement.trim() ||
+    !editForm.reason.trim()
+  }
+  onClick={() => {
+    if (!editingRequirement) return;
+
+    const updatedRequirement: Requirement = {
+      ...editingRequirement,
+      requirement: editForm.requirement.trim(),
+      status: editForm.status,
+      reason: editForm.reason.trim(),
+      priority: editForm.priority,
+      clarification_question:
+        editForm.clarification_question.trim() || null,
+    };
+
+    setCurrentAnalysis((previous) => {
+      const confirmed = previous.confirmed.filter(
+        (item) => item !== editingRequirement
+      );
+      const unclear = previous.unclear.filter(
+        (item) => item !== editingRequirement
+      );
+      const missing = previous.missing.filter(
+        (item) => item !== editingRequirement
+      );
+
+      return {
+        ...previous,
+        confirmed:
+          editForm.status === "Confirmed"
+            ? [...confirmed, updatedRequirement]
+            : confirmed,
+        unclear:
+          editForm.status === "Unclear"
+            ? [...unclear, updatedRequirement]
+            : unclear,
+        missing:
+          editForm.status === "Missing"
+            ? [...missing, updatedRequirement]
+            : missing,
+      };
+    });
+
+    setEditedRequirements((previous) => {
+  const key = editingRequirement.source_quote ||
+    editingRequirement.requirement;
+
+  return previous.includes(key)
+    ? previous
+    : [...previous, key];
+});
+    setActiveFilter(editForm.status);
+    setSelectedRequirement(editingRequirement.source_quote);
+    setEditingRequirement(null);
+  }}
+>
+  Save changes
+</button>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
 }
