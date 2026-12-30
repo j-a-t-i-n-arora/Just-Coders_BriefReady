@@ -1,6 +1,8 @@
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, model_validator
+from typing import Literal
 
 from app.database import supabase
 
@@ -19,7 +21,26 @@ from app.services.requirement_review_service import (
     get_project_requirement_reviews,
     save_creator_edited_analysis,
 )
-from app.services.client_answer_service import submit_client_answer
+from app.services.client_answer_service import (
+    submit_client_answer,
+    get_client_answers_for_project,
+)
+from app.services.client_answer_review_service import (
+    save_client_answer_review,
+    get_client_answer_reviews,
+)
+from app.services.client_approval_service import (
+    get_pending_client_brief,
+    update_client_brief_approval,
+)
+from app.services.brief_generation_service import (
+    generate_and_save_project_brief,
+)
+from app.services.session_service import (
+    create_client_session,
+    validate_client_session,
+    revoke_client_session,
+)
 
 from app.services.project_question_service import (
     get_project_questions,
@@ -95,6 +116,25 @@ class ProjectUpdate(BaseModel):
         return self
 
 
+class ClientSessionCreate(BaseModel):
+    lifetime_days: int = Field(default=7, ge=1, le=30)
+
+
+class ClientAnswerReviewCreate(BaseModel):
+    review_status: Literal["Pending", "Reviewed", "Needs clarification"] = "Reviewed"
+    reviewer_note: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def clean_reviewer_note(self):
+        if self.reviewer_note is not None:
+            self.reviewer_note = self.reviewer_note.strip() or None
+        return self
+
+
+class ClientBriefApprovalCreate(BaseModel):
+    approval_status: Literal["Approved", "Rejected"]
+
+
 # ==================================================
 # 2. FASTAPI APPLICATION
 # ==================================================
@@ -104,6 +144,9 @@ app = FastAPI(
     description="AI-assisted project briefing and discovery platform",
     version="1.0.0",
 )
+
+# Swagger security scheme for private client discovery sessions.
+client_session_bearer = HTTPBearer(auto_error=False)
 
 
 # ==================================================
@@ -540,9 +583,48 @@ def fetch_client_discovery_questions(project_id: str):
 def submit_answer(
     project_question_id: str,
     answer_data: ClientAnswerCreate,
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        client_session_bearer
+    ),
 ):
+    """Save a client answer only when the bearer session owns the question's project."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="A Bearer session token is required.",
+        )
 
     try:
+        session = validate_client_session(credentials.credentials.strip())
+        session_project_id = session["project_id"]
+
+        project_question_response = (
+            supabase.table("project_questions")
+            .select("id, project_id, is_selected")
+            .eq("id", project_question_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not project_question_response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Project question not found.",
+            )
+
+        project_question = project_question_response.data[0]
+        if project_question.get("project_id") != session_project_id:
+            raise HTTPException(
+                status_code=403,
+                detail="This session cannot access the requested project question.",
+            )
+
+        if project_question.get("is_selected") is not True:
+            raise HTTPException(
+                status_code=403,
+                detail="This question was not selected for client discovery.",
+            )
+
         result = submit_client_answer(
             project_question_id=project_question_id,
             answer=answer_data.model_dump(mode="json"),
@@ -550,21 +632,22 @@ def submit_answer(
 
         return {
             "message": "Client answer saved successfully.",
+            "project_id": session_project_id,
             **result,
         }
 
+    except HTTPException:
+        raise
     except ValueError as error:
         raise HTTPException(
-            status_code=404,
+            status_code=401,
             detail=str(error),
         )
-
     except Exception as error:
         print(
             "Client answer submission failed:",
             str(error),
         )
-
         raise HTTPException(
             status_code=500,
             detail="Could not save client answer.",
@@ -1063,3 +1146,372 @@ def update_creator_edited_analysis(
             status_code=500,
             detail="Could not save creator-edited analysis.",
         )
+
+
+# ==================================================
+# 21. CREATE PRIVATE CLIENT DISCOVERY SESSION
+# ==================================================
+
+@app.post("/projects/{project_id}/client-sessions")
+def create_project_client_session(
+    project_id: str,
+    request: ClientSessionCreate,
+):
+    """Create a private, expiring client discovery session."""
+    try:
+        return {
+            "message": "Client discovery session created successfully.",
+            **create_client_session(
+                project_id=project_id,
+                lifetime_days=request.lifetime_days,
+            ),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        print("Client session creation failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not create client discovery session.",
+        )
+
+
+# ==================================================
+# 22. REVOKE PRIVATE CLIENT DISCOVERY SESSION
+# ==================================================
+
+@app.post("/projects/{project_id}/client-sessions/{session_id}/revoke")
+def revoke_project_client_session(project_id: str, session_id: str):
+    """Revoke a client session belonging to a project."""
+    try:
+        return {
+            "message": "Client discovery session revoked successfully.",
+            **revoke_client_session(
+                project_id=project_id,
+                session_id=session_id,
+            ),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        print("Client session revocation failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not revoke client discovery session.",
+        )
+
+
+# ==================================================
+# 23. FETCH DISCOVERY QUESTIONS USING CLIENT TOKEN
+# ==================================================
+
+@app.get("/client-session/discovery-questions")
+def fetch_questions_for_client_session(
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        client_session_bearer
+    ),
+):
+    """Return selected discovery questions to a token-authorised client."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="A Bearer session token is required.",
+        )
+
+    token = credentials.credentials.strip()
+    try:
+        session = validate_client_session(token)
+        project_id = session["project_id"]
+        questions = get_project_questions(project_id)
+        selected_questions = [
+            question for question in questions
+            if question.get("is_selected") is True
+        ]
+        return {
+            "message": "Client discovery questions fetched successfully.",
+            "project_id": project_id,
+            "questions": selected_questions,
+            "total": len(selected_questions),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=401, detail=str(error))
+    except Exception as error:
+        print("Client discovery question fetch failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch client discovery questions.",
+        )
+
+
+# ==================================================
+# 24. FETCH SAVED CLIENT RESPONSES USING CLIENT TOKEN
+# ==================================================
+
+@app.get("/client-session/responses")
+def fetch_responses_for_client_session(
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        client_session_bearer
+    ),
+):
+    """
+    Return saved answers only for the project authorised
+    by the active client discovery session.
+    """
+
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="A Bearer session token is required.",
+        )
+
+    token = credentials.credentials.strip()
+
+    try:
+        session = validate_client_session(token)
+        project_id = session["project_id"]
+
+        responses = get_client_answers_for_project(project_id)
+
+        # Only return responses for questions selected for client discovery.
+        selected_question_response = (
+            supabase.table("project_questions")
+            .select("id")
+            .eq("project_id", project_id)
+            .eq("is_selected", True)
+            .execute()
+        )
+
+        selected_ids = {
+            item["id"]
+            for item in (selected_question_response.data or [])
+        }
+
+        selected_responses = [
+            response
+            for response in responses
+            if response["project_question_id"] in selected_ids
+        ]
+
+        return {
+            "message": "Saved client responses fetched successfully.",
+            "project_id": project_id,
+            "responses": selected_responses,
+            "total": len(selected_responses),
+            "answered": sum(
+                1 for response in selected_responses
+                if response["has_answer"]
+            ),
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=401,
+            detail=str(error),
+        )
+
+    except Exception as error:
+        print("Fetching saved client responses failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch saved client responses.",
+        )
+
+# ==================================================
+# 25. FETCH CLIENT ANSWERS FOR FREELANCER REVIEW
+# ==================================================
+
+@app.get("/projects/{project_id}/client-answer-reviews")
+def fetch_project_client_answer_reviews(project_id: str):
+    """Fetch the latest client answers and their freelancer review status."""
+    try:
+        project_response = (
+            supabase.table("projects")
+            .select("id")
+            .eq("id", project_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not project_response.data:
+            raise HTTPException(status_code=404, detail="Project not found.")
+
+        reviews = get_client_answer_reviews(project_id)
+        return {
+            "message": "Client answer reviews fetched successfully.",
+            "project_id": project_id,
+            "reviews": reviews,
+            "total": len(reviews),
+            "reviewed": sum(1 for item in reviews if item["review_status"] == "Reviewed"),
+            "pending": sum(1 for item in reviews if item["review_status"] == "Pending"),
+            "needs_clarification": sum(1 for item in reviews if item["review_status"] == "Needs clarification"),
+        }
+    except HTTPException:
+        raise
+    except Exception as error:
+        print("Fetching client answer reviews failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch client answer reviews.",
+        )
+
+
+# ==================================================
+# 26. SAVE OR UPDATE A FREELANCER CLIENT-ANSWER REVIEW
+# ==================================================
+
+@app.put("/projects/{project_id}/client-answer-reviews/{client_answer_id}")
+def update_project_client_answer_review(
+    project_id: str,
+    client_answer_id: str,
+    review_data: ClientAnswerReviewCreate,
+):
+    """Save a freelancer review without modifying the client's answer."""
+    try:
+        answer_response = (
+            supabase.table("client_answers")
+            .select("id, project_question_id, project_questions!inner(project_id)")
+            .eq("id", client_answer_id)
+            .eq("project_questions.project_id", project_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not answer_response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Client answer not found in this project.",
+            )
+
+        saved_review = save_client_answer_review(
+            client_answer_id=client_answer_id,
+            review_status=review_data.review_status,
+            reviewer_note=review_data.reviewer_note,
+        )
+
+        return {
+            "message": "Client answer review saved successfully.",
+            "project_id": project_id,
+            "review": saved_review,
+        }
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        print("Saving client answer review failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save client answer review.",
+        )
+
+
+# ==================================================
+# 27. GENERATE PROJECT BRIEF FOR CLIENT APPROVAL
+# ==================================================
+
+@app.post("/projects/{project_id}/generate-brief")
+def generate_project_brief_for_approval(project_id: str):
+    """Generate and save a new brief version as Pending approval."""
+    try:
+        return generate_and_save_project_brief(project_id)
+    except ValueError as error:
+        message = str(error)
+        status_code = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("Project brief generation failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not generate project brief.",
+        )
+
+
+# ==================================================
+# 28. FETCH PENDING BRIEF USING CLIENT SESSION TOKEN
+# ==================================================
+
+@app.get("/client-session/brief")
+def fetch_pending_brief_for_client_session(
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        client_session_bearer
+    ),
+):
+    """Return the latest pending brief for the authorised client session."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="A Bearer session token is required.",
+        )
+
+    try:
+        session = validate_client_session(credentials.credentials.strip())
+        project_id = session["project_id"]
+        brief = get_pending_client_brief(project_id)
+
+        return {
+            "message": "Pending client brief fetched successfully.",
+            "project_id": project_id,
+            "brief": brief,
+        }
+    except ValueError as error:
+        message = str(error)
+        status_code = (
+            401 if "token" in message.lower() or "session" in message.lower()
+            else 404
+        )
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("Fetching pending client brief failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch pending client brief.",
+        )
+
+
+# ==================================================
+# 28. SUBMIT CLIENT BRIEF APPROVAL USING SESSION TOKEN
+# ==================================================
+
+@app.post("/client-session/brief/approval")
+def submit_client_brief_approval(
+    approval_data: ClientBriefApprovalCreate,
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        client_session_bearer
+    ),
+):
+    """Approve or reject only the pending brief for the authorised session."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="A Bearer session token is required.",
+        )
+
+    try:
+        session = validate_client_session(credentials.credentials.strip())
+        project_id = session["project_id"]
+
+        updated_brief = update_client_brief_approval(
+            project_id=project_id,
+            approval_status=approval_data.approval_status,
+        )
+
+        return {
+            "message": f"Client brief {approval_data.approval_status.lower()} successfully.",
+            "project_id": project_id,
+            "brief": updated_brief,
+        }
+    except ValueError as error:
+        message = str(error)
+        status_code = (
+            401 if "token" in message.lower() or "session" in message.lower()
+            else 404 if "no brief" in message.lower()
+            else 409
+        )
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("Submitting client brief approval failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not submit client brief approval.",
+        )
+

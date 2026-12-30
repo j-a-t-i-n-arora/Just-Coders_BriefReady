@@ -1,7 +1,7 @@
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class VisualFeedback(BaseModel):
@@ -11,9 +11,9 @@ class VisualFeedback(BaseModel):
         description="ID of the visual sample being reviewed."
     )
 
-    feedback: str = Field(
+    feedback: Literal["like", "dislike", "partial"] = Field(
         ...,
-        description="like, dislike, or partial."
+        description="Client feedback: like, dislike, or partial."
     )
 
     liked_elements: list[str] = Field(
@@ -31,18 +31,43 @@ class VisualFeedback(BaseModel):
         description="Client's explanation of the visual feedback."
     )
 
+    @field_validator("sample_id")
+    @classmethod
+    def validate_sample_id(cls, value: str):
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Sample ID cannot be empty.")
+
+        return value
+
+    @field_validator("liked_elements", "disliked_elements")
+    @classmethod
+    def validate_elements(cls, values: list[str]):
+        cleaned_values = [item.strip() for item in values]
+
+        if any(not item for item in cleaned_values):
+            raise ValueError("Visual elements cannot be empty.")
+
+        return cleaned_values
+
+    @field_validator("explanation")
+    @classmethod
+    def validate_explanation(cls, value: str | None):
+        if value is not None:
+            value = value.strip()
+            return value or None
+
+        return value
+
     @model_validator(mode="after")
     def validate_feedback(self):
-        if self.feedback not in {"like", "dislike", "partial"}:
-            raise ValueError(
-                "Feedback must be like, dislike, or partial."
-            )
-
         if self.feedback == "partial" and not (
             self.liked_elements or self.explanation
         ):
             raise ValueError(
-                "Please specify which parts you like."
+                "Partial feedback requires liked elements "
+                "or an explanation."
             )
 
         return self
@@ -74,8 +99,23 @@ class ClientAnswerCreate(BaseModel):
 
     confirmed: bool = Field(
         default=False,
-        description="Whether the client explicitly confirmed the AI interpretation."
+        description=(
+            "Whether the client explicitly confirmed "
+            "the AI interpretation."
+        )
     )
+
+    @field_validator("combination_instructions")
+    @classmethod
+    def validate_combination_instructions(
+        cls,
+        value: str | None
+    ):
+        if value is not None:
+            value = value.strip()
+            return value or None
+
+        return value
 
     @model_validator(mode="after")
     def validate_answer(self):
@@ -94,7 +134,8 @@ class ClientAnswerCreate(BaseModel):
                 for item in self.visual_feedback
             ):
                 raise ValueError(
-                    "If all options are rejected, every visual feedback must be dislike."
+                    "If all options are rejected, every visual "
+                    "feedback must be dislike."
                 )
 
         return self
