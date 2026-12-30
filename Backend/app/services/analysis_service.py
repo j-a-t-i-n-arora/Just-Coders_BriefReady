@@ -1,6 +1,6 @@
-
 import os
 import json
+from typing import Any
 
 from dotenv import load_dotenv
 from google import genai
@@ -76,11 +76,77 @@ Mentioned by the client but lacking sufficient detail.
 Important information needed for the requested project
 but not provided by the client.
 
-STRICT RULES:
+4. Contradictions:
+Two or more requirements that directly conflict with
+each other and cannot reasonably be satisfied together.
 
-- Never invent client statements or requirements.
-- Confirmed and Unclear source_quote must be exact text
-  copied from the original client request.
+5. Potential Conflicts:
+Two or more requirements that can reasonably be satisfied
+together, but may create implementation trade-offs,
+technical challenges, resource constraints or competing
+priorities.
+
+CONTRADICTION DETECTION RULES:
+
+- Identify only genuine contradictions.
+- Both requirements must be fundamentally incompatible.
+- Do not classify different but compatible requirements
+  as contradictions.
+- Do not confuse implementation difficulty with impossibility.
+- Do not invent conflicting statements.
+- Do not classify a requirement and its clarification
+  as contradictory when they can coexist.
+- A contradiction can exist between statements in the
+  original request or additional context.
+- If both conflicting statements are from the original
+  request, provide their exact source quotes.
+- Source quotes must be exact continuous substrings.
+- If a statement comes only from additional context,
+  its source quote must be null.
+- Explain clearly why the requirements cannot reasonably
+  be satisfied together.
+- Generate one neutral clarification question.
+- Never choose one requirement on behalf of the client.
+- Do not duplicate the same contradiction.
+- Include no more than 10 contradictions.
+- If no genuine contradiction exists, return an empty array.
+
+POTENTIAL CONFLICT RULES:
+
+- Identify requirements that can coexist but may require
+  a technical or practical trade-off.
+- Examples include visual richness versus page speed,
+  low development cost versus advanced functionality,
+  and extensive features versus a short delivery timeline.
+- Do not classify these as genuine contradictions.
+- Explain what needs to be balanced or optimized.
+- Generate one neutral clarification question where useful.
+- Never assume that a trade-off makes either requirement
+  impossible.
+- Do not invent conflicts.
+- Do not duplicate the same potential conflict.
+- Include no more than 10 potential conflicts.
+- If no potential conflicts exist, return an empty array.
+
+IMPORTANT DISTINCTION:
+
+A requirement pair must not appear in both categories.
+
+If requirements are genuinely incompatible, put them in
+Contradictions.
+
+If requirements can coexist but require balancing,
+put them in Potential Conflicts.
+
+If requirements are compatible without a meaningful
+conflict, do not include them in either category.
+
+STRICT CLASSIFICATION RULES:
+
+- Never invent facts or client statements.
+- Confirmed and Unclear source_quote must be an exact,
+  continuous substring copied from the original request.
+- Do not paraphrase, summarize or modify source quotes.
 - Missing source_quote must be null.
 - Additional context is not an original client quote.
 - Never treat assumptions as confirmed.
@@ -92,9 +158,23 @@ STRICT RULES:
 - Confidence must be between 0 and 1.
 - Use the correct status for every category.
 - Use empty arrays when a category has no items.
-- Include no more than 5 items in each category.
+- Include no more than 5 items in each requirement category.
 
-Return only data matching the supplied JSON schema.
+Every requirement item must contain:
+requirement, status, source_quote, reason,
+priority, confidence and clarification_question.
+
+Every contradiction item must contain:
+type, requirement_a, requirement_b, source_quote_a,
+source_quote_b, explanation, clarification_question,
+priority and confidence.
+
+Every potential conflict item must contain:
+type, requirement_a, requirement_b, source_quote_a,
+source_quote_b, explanation, clarification_question,
+priority and confidence.
+
+Return only valid JSON matching the requested schema.
 """
 
 
@@ -113,10 +193,10 @@ def build_user_prompt(
 Project Name: {project_name}
 Domain: {domain}
 
-Original Client Request:
+ORIGINAL CLIENT REQUEST:
 {original_request}
 
-Additional Context:
+ADDITIONAL CONTEXT:
 {additional_context or "None provided."}
 
 Analyse the original request.
@@ -125,10 +205,50 @@ Identify:
 - Confirmed requirements
 - Unclear requirements
 - Missing requirements
+- Genuine contradictions
+- Potential conflicts or trade-offs
+
+IMPORTANT SOURCE QUOTE RULE:
+
+For every Confirmed and Unclear item, copy a short,
+exact and continuous phrase from ORIGINAL CLIENT REQUEST.
+
+The source_quote must be copied character-for-character.
+Do not use additional context as a source quote.
+
+For every contradiction:
+- Identify both incompatible requirements.
+- Explain why they cannot reasonably coexist.
+- Ask the client a neutral clarification question.
+- Provide exact source quotes when available.
+- Use null when a statement comes only from additional context.
+- Set type to "contradiction".
+
+For every potential conflict:
+- Identify both requirements involved in the trade-off.
+- Explain why they may compete or require balancing.
+- Do not describe them as impossible to satisfy together.
+- Ask a neutral clarification question.
+- Provide exact source quotes when available.
+- Use null when a statement comes only from additional context.
+- Set type to "trade_off".
+
+Do not put the same requirement pair in both categories.
+
+Do not invent contradictions or potential conflicts.
+
+If there are no genuine contradictions,
+return an empty contradictions array.
+
+If there are no potential conflicts,
+return an empty potential_conflicts array.
+
+For Missing items, source_quote must be null.
 
 Keep each explanation and question short.
-Use exact quotes from the original request only.
-Do not exceed 5 items in each category.
+Do not exceed 5 items in each requirement category.
+Do not exceed 10 contradictions.
+Do not exceed 10 potential conflicts.
 """
 
 
@@ -147,7 +267,7 @@ def analyse_with_gemini(user_prompt: str) -> str:
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=RequirementAnalysis,
-            max_output_tokens=2500,
+            max_output_tokens=3500,
             temperature=0.1
         )
     )
@@ -176,7 +296,7 @@ def analyse_with_groq(user_prompt: str) -> str:
         response_format={"type": "json_object"},
         reasoning_effort="low",
         temperature=0.1,
-        max_completion_tokens=2500
+        max_completion_tokens=3500
     )
 
     result = response.choices[0].message.content
@@ -204,7 +324,7 @@ def analyse_with_openrouter(user_prompt: str) -> str:
         ],
         response_format={"type": "json_object"},
         temperature=0.1,
-        max_tokens=2500
+        max_tokens=3500
     )
 
     result = response.choices[0].message.content
@@ -216,7 +336,188 @@ def analyse_with_openrouter(user_prompt: str) -> str:
 
 
 # ==================================================
-# 8. VALIDATE THE CLASSIFICATION
+# 8. NORMALIZE AI RESPONSE
+# ==================================================
+
+def normalize_analysis_data(
+    analysis_data: dict[str, Any]
+) -> dict[str, Any]:
+
+    if not isinstance(analysis_data, dict):
+        raise ValueError("AI response must be a JSON object.")
+
+    project_summary = analysis_data.get("project_summary")
+
+    if not isinstance(project_summary, str):
+        project_summary = "Project requirements analysis"
+
+    normalized_data = {
+        "project_summary": project_summary
+    }
+
+    categories = {
+        "confirmed": "Confirmed",
+        "unclear": "Unclear",
+        "missing": "Missing"
+    }
+
+    for category, expected_status in categories.items():
+
+        items = analysis_data.get(category, [])
+
+        if not isinstance(items, list):
+            items = []
+
+        normalized_items = []
+
+        for item in items:
+
+            if not isinstance(item, dict):
+                continue
+
+            requirement = item.get("requirement")
+
+            if not isinstance(requirement, str):
+                continue
+
+            requirement = requirement.strip()
+
+            if not requirement:
+                continue
+
+            priority = item.get("priority")
+
+            if priority not in {"High", "Medium", "Low"}:
+                priority = "Medium"
+
+            confidence = item.get("confidence")
+
+            if (
+                not isinstance(confidence, (int, float))
+                or isinstance(confidence, bool)
+                or not 0 <= confidence <= 1
+            ):
+                confidence = 0.5
+
+            reason = item.get("reason")
+
+            if not isinstance(reason, str) or not reason.strip():
+                reason = "Further clarification is needed."
+
+            source_quote = item.get("source_quote")
+
+            if expected_status == "Missing":
+                source_quote = None
+
+            clarification_question = item.get(
+                "clarification_question"
+            )
+
+            if not isinstance(clarification_question, str):
+                clarification_question = None
+
+            normalized_items.append({
+                "requirement": requirement,
+                "status": expected_status,
+                "source_quote": source_quote,
+                "reason": reason.strip(),
+                "priority": priority,
+                "confidence": confidence,
+                "clarification_question": clarification_question
+            })
+
+        normalized_data[category] = normalized_items[:5]
+
+    # ----------------------------------------------
+    # Normalize contradictions and potential conflicts
+    # ----------------------------------------------
+
+    def normalize_conflict_items(
+        items: Any,
+        expected_type: str
+    ) -> list[dict]:
+
+        if not isinstance(items, list):
+            return []
+
+        normalized_items = []
+
+        for item in items:
+
+            if not isinstance(item, dict):
+                continue
+
+            requirement_a = item.get("requirement_a")
+            requirement_b = item.get("requirement_b")
+            explanation = item.get("explanation")
+            clarification_question = item.get(
+                "clarification_question"
+            )
+
+            if not all([
+                isinstance(requirement_a, str),
+                isinstance(requirement_b, str),
+                isinstance(explanation, str),
+                isinstance(clarification_question, str)
+            ]):
+                continue
+
+            requirement_a = requirement_a.strip()
+            requirement_b = requirement_b.strip()
+            explanation = explanation.strip()
+            clarification_question = clarification_question.strip()
+
+            if not all([
+                requirement_a,
+                requirement_b,
+                explanation,
+                clarification_question
+            ]):
+                continue
+
+            priority = item.get("priority")
+
+            if priority not in {"High", "Medium", "Low"}:
+                priority = "Medium"
+
+            confidence = item.get("confidence")
+
+            if (
+                not isinstance(confidence, (int, float))
+                or isinstance(confidence, bool)
+                or not 0 <= confidence <= 1
+            ):
+                confidence = 0.5
+
+            normalized_items.append({
+                "type": expected_type,
+                "requirement_a": requirement_a,
+                "requirement_b": requirement_b,
+                "source_quote_a": item.get("source_quote_a"),
+                "source_quote_b": item.get("source_quote_b"),
+                "explanation": explanation,
+                "clarification_question": clarification_question,
+                "priority": priority,
+                "confidence": confidence
+            })
+
+        return normalized_items
+
+    normalized_data["contradictions"] = normalize_conflict_items(
+        analysis_data.get("contradictions", []),
+        "contradiction"
+    )[:10]
+
+    normalized_data["potential_conflicts"] = normalize_conflict_items(
+        analysis_data.get("potential_conflicts", []),
+        "trade_off"
+    )[:10]
+
+    return normalized_data
+
+
+# ==================================================
+# 9. VALIDATE THE CLASSIFICATION
 # ==================================================
 
 def validate_analysis(
@@ -232,7 +533,122 @@ def validate_analysis(
             f"AI returned invalid JSON: {error}"
         ) from error
 
-    analysis = RequirementAnalysis.model_validate(analysis_data)
+    if not isinstance(analysis_data, dict):
+        raise ValueError("AI response must be a JSON object.")
+
+    normalized_data = normalize_analysis_data(analysis_data)
+
+    # ----------------------------------------------
+    # Validate exact quotes in Confirmed and Unclear
+    # ----------------------------------------------
+
+    for category in ("confirmed", "unclear"):
+
+        valid_items = []
+
+        for item in normalized_data[category]:
+
+            source_quote = item.get("source_quote")
+
+            if not isinstance(source_quote, str) or not source_quote:
+                print(
+                    f"Skipping {category} item because "
+                    "its source quote is missing."
+                )
+                continue
+
+            if source_quote not in original_request:
+                print(
+                    f"Skipping {category} item because "
+                    f"its source quote is not exact: {source_quote}"
+                )
+                continue
+
+            valid_items.append(item)
+
+        normalized_data[category] = valid_items
+
+    # ----------------------------------------------
+    # Missing requirements must have null source quote
+    # ----------------------------------------------
+
+    for item in normalized_data["missing"]:
+        item["source_quote"] = None
+
+    # ----------------------------------------------
+    # Validate quotes in conflict categories
+    # ----------------------------------------------
+
+    for category in ("contradictions", "potential_conflicts"):
+
+        for item in normalized_data[category]:
+
+            for quote_field in (
+                "source_quote_a",
+                "source_quote_b"
+            ):
+
+                source_quote = item.get(quote_field)
+
+                if source_quote is not None:
+
+                    if (
+                        not isinstance(source_quote, str)
+                        or not source_quote
+                        or source_quote not in original_request
+                    ):
+                        print(
+                            f"Invalid {category} quote. "
+                            f"Setting {quote_field} to null."
+                        )
+
+                        item[quote_field] = None
+
+    # ----------------------------------------------
+    # Remove duplicate requirement pairs
+    # ----------------------------------------------
+
+    seen_conflict_pairs = set()
+
+    for category in ("contradictions", "potential_conflicts"):
+
+        valid_items = []
+
+        for item in normalized_data[category]:
+
+            requirement_a = item["requirement_a"].casefold()
+            requirement_b = item["requirement_b"].casefold()
+
+            if requirement_a == requirement_b:
+                continue
+
+            pair = tuple(sorted([
+                requirement_a,
+                requirement_b
+            ]))
+
+            if pair in seen_conflict_pairs:
+                print(
+                    f"Skipping duplicate conflict pair: {pair}"
+                )
+                continue
+
+            seen_conflict_pairs.add(pair)
+            valid_items.append(item)
+
+        normalized_data[category] = valid_items
+
+    # ----------------------------------------------
+    # Validate final Pydantic model
+    # ----------------------------------------------
+
+    analysis = RequirementAnalysis.model_validate(
+        normalized_data
+    )
+
+    # ----------------------------------------------
+    # Validate requirement statuses and duplicates
+    # ----------------------------------------------
 
     categories = {
         "confirmed": "Confirmed",
@@ -244,14 +660,7 @@ def validate_analysis(
 
     for category, expected_status in categories.items():
 
-        items = getattr(analysis, category)
-
-        if len(items) > 5:
-            raise ValueError(
-                f"Too many items in {category}."
-            )
-
-        for item in items:
+        for item in getattr(analysis, category):
 
             if item.status != expected_status:
                 raise ValueError(
@@ -259,8 +668,9 @@ def validate_analysis(
                     f"{item.requirement}"
                 )
 
-            # Reject duplicate requirements
-            normalized_requirement = item.requirement.strip().casefold()
+            normalized_requirement = (
+                item.requirement.strip().casefold()
+            )
 
             if normalized_requirement in seen_requirements:
                 raise ValueError(
@@ -269,32 +679,44 @@ def validate_analysis(
 
             seen_requirements.add(normalized_requirement)
 
-            # Confirmed and Unclear require exact source quotes
-            if expected_status in ["Confirmed", "Unclear"]:
+            if expected_status in {"Confirmed", "Unclear"}:
 
-                if not item.source_quote:
-                    raise ValueError(
-                        f"Source quote missing: {item.requirement}"
-                    )
-
-                if item.source_quote not in original_request:
+                if (
+                    not item.source_quote
+                    or item.source_quote not in original_request
+                ):
                     raise ValueError(
                         f"Invalid source quote: {item.requirement}"
                     )
 
-            # Missing requirements cannot have source quotes
-            else:
+            elif item.source_quote is not None:
+                raise ValueError(
+                    "Missing requirements must have null source_quote."
+                )
 
-                if item.source_quote is not None:
-                    raise ValueError(
-                        "Missing requirements must have null source_quote."
-                    )
+    # ----------------------------------------------
+    # Final conflict validation
+    # ----------------------------------------------
+
+    for item in analysis.contradictions:
+
+        if item.type != "contradiction":
+            raise ValueError(
+                "Incorrect type in contradictions category."
+            )
+
+    for item in analysis.potential_conflicts:
+
+        if item.type != "trade_off":
+            raise ValueError(
+                "Incorrect type in potential_conflicts category."
+            )
 
     return analysis
 
 
 # ==================================================
-# 9. MAIN ANALYSIS FUNCTION
+# 10. MAIN ANALYSIS FUNCTION
 # ==================================================
 
 def analyse_requirements(
@@ -311,17 +733,14 @@ def analyse_requirements(
         domain
     )
 
-    # Provider order: Gemini -> Groq -> OpenRouter
     providers = [
         ("Gemini", analyse_with_gemini),
         ("Groq", analyse_with_groq),
         ("OpenRouter", analyse_with_openrouter)
     ]
 
-    analysis = None
     errors = []
 
-    # Try each provider only when the previous one fails
     for provider_name, provider_function in providers:
 
         try:
@@ -332,14 +751,26 @@ def analyse_requirements(
             if not result:
                 raise ValueError("Empty AI response.")
 
-            # Validate before accepting the provider's response
             analysis = validate_analysis(
                 result,
                 original_request
             )
 
-            print(f"Analysis successful with {provider_name}")
-            break
+            print(
+                f"Analysis successful with {provider_name}"
+            )
+
+            print(
+                "Contradictions detected:",
+                len(analysis.contradictions)
+            )
+
+            print(
+                "Potential conflicts detected:",
+                len(analysis.potential_conflicts)
+            )
+
+            return analysis
 
         except Exception as error:
 
@@ -353,10 +784,7 @@ def analyse_requirements(
                 f"{type(error).__name__}: {error}"
             )
 
-    if analysis is None:
-        raise RuntimeError(
-            "All configured AI providers failed. "
-            + " | ".join(errors)
-        )
-
-    return analysis
+    raise RuntimeError(
+        "All configured AI providers failed. "
+        + " | ".join(errors)
+    )
