@@ -20,11 +20,46 @@ export interface Requirement {
   clarification_question: string | null;
 }
 
+export interface ContradictionItem {
+  type: "contradiction";
+  requirement_a: string;
+  requirement_b: string;
+  source_quote_a?: string | null;
+  source_quote_b?: string | null;
+  explanation: string;
+  clarification_question: string;
+  priority: "High" | "Medium" | "Low";
+  confidence: number;
+}
+
+export interface PotentialConflictItem {
+  type: "trade_off";
+  requirement_a: string;
+  requirement_b: string;
+  source_quote_a?: string | null;
+  source_quote_b?: string | null;
+  explanation: string;
+  clarification_question: string;
+  priority: "High" | "Medium" | "Low";
+  confidence: number;
+}
+
+export interface RequirementCoverage {
+  total_requirements: number;
+  confirmed_count: number;
+  unclear_count: number;
+  missing_count: number;
+  coverage_percentage: number;
+}
+
 export interface AnalysisResponse {
   project_summary: string;
   confirmed: Requirement[];
   unclear: Requirement[];
   missing: Requirement[];
+  contradictions: ContradictionItem[];
+  potential_conflicts: PotentialConflictItem[];
+  coverage: RequirementCoverage;
 }
 
 export async function analyseProject(

@@ -1,5 +1,6 @@
 
 import NewProjectPage from "./pages/NewProjectPage";
+import ReviewQuestionsPage from "./pages/ReviewQuestionsPage";
 import AnalysisPage from "./pages/AnalysisPage";
 import { useLocation } from "react-router-dom";
 import "./App.css";
@@ -71,6 +72,10 @@ export default function App() {
         <Route element={<AppLayout />}>
           <Route path="/" element={<ProjectsPage />} />
           <Route path="/analysis" element={<AnalysisPage />} />
+          <Route
+  path="/review-questions"
+  element={<ReviewQuestionsPage />}
+/>
           <Route
             path="/client-session"
             element={<PlaceholderPage title="Client Session" />}

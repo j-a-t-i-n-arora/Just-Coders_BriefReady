@@ -74,27 +74,26 @@ function renderHighlightedRequest(
 
     return (
       <mark
-  key={index}
-  className={`source-highlight source-highlight-${status} ${
-    isSelected ? "source-highlight-selected" : ""
-  }`}
-  role="button"
-  tabIndex={0}
-  onClick={() => {
-  onSelectRequirement(part);
+        key={index}
+        className={`source-highlight source-highlight-${status} ${isSelected ? "source-highlight-selected" : ""
+          }`}
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          onSelectRequirement(part);
 
-  requestAnimationFrame(() => {
-    document
-      .querySelector(".source-highlight-selected")
-      ?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-  });
-}}
->
-  {part}
-</mark>
+          requestAnimationFrame(() => {
+            document
+              .querySelector(".source-highlight-selected")
+              ?.scrollIntoView({
+                behavior: "smooth",
+                block: "center",
+              });
+          });
+        }}
+      >
+        {part}
+      </mark>
     );
   });
 }
@@ -110,23 +109,34 @@ export default function AnalysisPage() {
     useState<StatusFilter>("Confirmed");
 
   const [selectedRequirement, setSelectedRequirement] =
-  useState<string | null>(null);
+    useState<string | null>(null);
   const [editingRequirement, setEditingRequirement] =
-  useState<Requirement | null>(null);
+    useState<Requirement | null>(null);
 
   const [editedRequirements, setEditedRequirements] =
-  useState<string[]>([]);
+    useState<string[]>([]);
 
-const [editForm, setEditForm] = useState({
-  requirement: "",
-  status: "Confirmed" as StatusFilter,
-  reason: "",
-  priority: "Medium" as Requirement["priority"],
-  clarification_question: "",
-});
+  const [editForm, setEditForm] = useState({
+    requirement: "",
+    status: "Confirmed" as StatusFilter,
+    reason: "",
+    priority: "Medium" as Requirement["priority"],
+    clarification_question: "",
+  });
 
+  const hasUnsavedChanges = editingRequirement
+    ? editForm.requirement !== editingRequirement.requirement ||
+    editForm.status !== editingRequirement.status ||
+    editForm.reason !== editingRequirement.reason ||
+    editForm.priority !== editingRequirement.priority ||
+    editForm.clarification_question !==
+    (editingRequirement.clarification_question ?? "")
+    : false;
   const [selectedDomain, setSelectedDomain] =
-  useState(project?.domain ?? "Web");
+    useState(project?.domain ?? "Web");
+
+  const [priorityFilter, setPriorityFilter] =
+    useState<"All" | "High" | "Medium" | "Low">("All");
 
   if (!project?.analysis) {
     return (
@@ -141,27 +151,33 @@ const [editForm, setEditForm] = useState({
   const { analysis } = project;
 
   const [currentAnalysis, setCurrentAnalysis] =
-  useState<AnalysisResponse>(analysis);
+    useState<AnalysisResponse>(analysis);
 
   const confirmedCount = currentAnalysis.confirmed.length;
-const unclearCount = currentAnalysis.unclear.length;
-const missingCount = currentAnalysis.missing.length;
+  const unclearCount = currentAnalysis.unclear.length;
+  const missingCount = currentAnalysis.missing.length;
 
-const totalRequirements =
-  confirmedCount + unclearCount + missingCount;
+  const totalRequirements =
+    confirmedCount + unclearCount + missingCount;
 
-const coverage =
-  totalRequirements === 0
-    ? 0
-    : Math.round((confirmedCount / totalRequirements) * 100);
+  const coverage =
+    totalRequirements === 0
+      ? 0
+      : Math.round((confirmedCount / totalRequirements) * 100);
 
-const findings: Record<StatusFilter, Requirement[]> = {
-  Confirmed: currentAnalysis.confirmed,
-  Unclear: currentAnalysis.unclear,
-  Missing: currentAnalysis.missing,
-};
+  const findings: Record<StatusFilter, Requirement[]> = {
+    Confirmed: currentAnalysis.confirmed,
+    Unclear: currentAnalysis.unclear,
+    Missing: currentAnalysis.missing,
+  };
 
   const activeFindings = findings[activeFilter];
+
+
+  const filteredFindings = activeFindings.filter(
+    (item) =>
+      priorityFilter === "All" || item.priority === priorityFilter
+  );
 
   const statusIcons = {
     Confirmed: CheckCircle2,
@@ -178,77 +194,92 @@ const findings: Record<StatusFilter, Requirement[]> = {
         Back to project intake
       </Link>
 
-      
-<header className="analysis-page-header">
-  <div>
-    <p className="eyebrow">STEP 2 · REVIEW</p>
-    <h1>Request analysis</h1>
-    <p>
-      Review what the client said, spot contradictions,
-      and confirm the project domain.
-    </p>
-  </div>
 
-  <span className="analysis-status">
-    <span />
-    Analysis complete
-  </span>
-</header>
+      <header className="analysis-page-header">
+        <div>
+          <p className="eyebrow">STEP 2 · REVIEW</p>
+          <h1>Request analysis</h1>
+          <p>
+            Review what the client said, spot contradictions,
+            and confirm the project domain.
+          </p>
+        </div>
 
-<div className="analysis-project-heading">
-  <div className="active-project-details">
-    <span>ACTIVE PROJECT</span>
-    <h2>{project.projectName}</h2>
-  </div>
+        <span className="analysis-status">
+          <span />
+          Analysis complete
+        </span>
+      </header>
 
-  <div className="active-project-actions">
-    <div className="domain-chip">
-      <Sparkles size={14} />
-      {selectedDomain}
-    </div>
-  </div>
-</div>
+      <div className="analysis-project-heading">
+        <div className="active-project-details">
+          <span>ACTIVE PROJECT</span>
+          <h2>{project.projectName}</h2>
+        </div>
+
+        <div className="active-project-actions">
+          <div className="domain-chip">
+            <Sparkles size={14} />
+            {selectedDomain}
+          </div>
+
+          <Link
+            to="/review-questions"
+            state={{
+              projectName: project.projectName,
+              clientRequest: project.clientRequest,
+              additionalContext: project.additionalContext,
+              domain: selectedDomain,
+              analysis: currentAnalysis,
+            }}
+            className="review-questions-button"
+          >
+            <FileText size={16} />
+            Review Questions
+          </Link>
+        </div>
+      </div>
 
 
       <div className="analysis-workspace-grid">
         <aside className="analysis-source-column">
           <section className="source-panel">
-            
-<div className="workspace-panel-heading">
-  <div className="panel-icon">
-    <FileText size={17} />
-  </div>
 
-  <div>
-    <h2>Original client request</h2>
-    <p>Unchanged source text from the client.</p>
-  </div>
-</div>
+            <div className="workspace-panel-heading">
+              <div className="panel-icon">
+                <FileText size={17} />
+              </div>
+
+              <div>
+                <h2>Original client request</h2>
+                <p>Unchanged source text from the client.</p>
+              </div>
+            </div>
 
 
             <div className="source-text" ref={sourcePanelRef}>
               {renderHighlightedRequest(
-  project.clientRequest,
-currentAnalysis,
-  selectedRequirement,
-  (quote) => {
-    setSelectedRequirement(quote);
+                project.clientRequest,
+                currentAnalysis,
+                selectedRequirement,
+                (quote) => {
+                  setSelectedRequirement(quote);
 
-    if (currentAnalysis.confirmed.some(
-      (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
-    )) {
-      setActiveFilter("Confirmed");
-    } else if (currentAnalysis.unclear.some(
-      (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
-    )) {
-      setActiveFilter("Unclear");
-    } else if (currentAnalysis.missing.some(
-      (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
-    )) {
-      setActiveFilter("Missing");
-    }
-  }
-)}
+                  if (currentAnalysis.confirmed.some(
+                    (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
+                  )) {
+                    setActiveFilter("Confirmed");
+                  } else if (currentAnalysis.unclear.some(
+                    (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
+                  )) {
+                    setActiveFilter("Unclear");
+                  } else if (currentAnalysis.missing.some(
+                    (item) => item.source_quote?.toLowerCase() === quote.toLowerCase()
+                  )) {
+                    setActiveFilter("Missing");
+                  }
+                }
+              )}
             </div>
 
             {project.additionalContext && (
@@ -259,10 +290,10 @@ currentAnalysis,
             )}
 
             <div className="source-legend">
-  <span><i className="legend-confirmed" /> Confirmed</span>
-  <span><i className="legend-unclear" /> Unclear</span>
-  <span><i className="legend-contradiction" /> Contradiction</span>
-</div>
+              <span><i className="legend-confirmed" /> Confirmed</span>
+              <span><i className="legend-unclear" /> Unclear</span>
+              <span><i className="legend-contradiction" /> Contradiction</span>
+            </div>
           </section>
 
           <section className="coverage-panel">
@@ -284,36 +315,35 @@ currentAnalysis,
             </p>
           </section>
           <section className="domain-selector-panel">
-  <div className="domain-selector-heading">
-    <div>
-      <h3>Project domain</h3>
-      <p>Choose the domain that best matches this request.</p>
-    </div>
-    <span>REVIEW</span>
-  </div>
+            <div className="domain-selector-heading">
+              <div>
+                <h3>Project domain</h3>
+                <p>Choose the domain that best matches this request.</p>
+              </div>
+              <span>REVIEW</span>
+            </div>
 
-  <div className="domain-options">
-    {(["Web", "Mobile", "Branding"] as const).map((domain) => (
-      <button
-        key={domain}
-        type="button"
-        aria-pressed={selectedDomain === domain}
-        className={`domain-option ${
-          selectedDomain === domain ? "domain-option-active" : ""
-        }`}
-        onClick={() => setSelectedDomain(domain)}
-      >
-        {domain}
-        {selectedDomain === domain && <CheckCircle2 size={14} />}
-      </button>
-    ))}
-  </div>
+            <div className="domain-options">
+              {(["Web", "Mobile", "Branding"] as const).map((domain) => (
+                <button
+                  key={domain}
+                  type="button"
+                  aria-pressed={selectedDomain === domain}
+                  className={`domain-option ${selectedDomain === domain ? "domain-option-active" : ""
+                    }`}
+                  onClick={() => setSelectedDomain(domain)}
+                >
+                  {domain}
+                  {selectedDomain === domain && <CheckCircle2 size={14} />}
+                </button>
+              ))}
+            </div>
 
-  <p className="domain-selector-note">
-    Changing the domain here updates your review selection. It does not
-    rerun AI analysis.
-  </p>
-</section>
+            <p className="domain-selector-note">
+              Changing the domain here updates your review selection. It does not
+              rerun AI analysis.
+            </p>
+          </section>
         </aside>
 
         <section className="findings-panel">
@@ -359,166 +389,311 @@ currentAnalysis,
             </button>
           </div>
 
+          <div className="priority-filter-row">
+            <span>Filter by priority</span>
+
+            <select
+              value={priorityFilter}
+              onChange={(event) =>
+                setPriorityFilter(
+                  event.target.value as "All" | "High" | "Medium" | "Low"
+                )
+              }
+              aria-label="Filter findings by priority"
+            >
+              <option value="All">All priorities</option>
+              <option value="High">High priority</option>
+              <option value="Medium">Medium priority</option>
+              <option value="Low">Low priority</option>
+            </select>
+          </div>
           <div className="findings-list" role="tabpanel">
-            {activeFindings.length === 0 ? (
+            {filteredFindings.length === 0 ? (
               <div className="findings-empty">
                 <StatusIcon size={25} />
                 <h3>No {activeFilter.toLowerCase()} findings</h3>
                 <p>There are no findings in this category.</p>
               </div>
-            ) : 
-(
-  activeFindings.map((item, index) => (
-    <article
-  className={`finding-card finding-${activeFilter.toLowerCase()} ${
-    selectedRequirement?.toLowerCase() === item.source_quote?.toLowerCase()
-      ? "finding-card-selected"
-      : ""
-  }`}
-  key={`${item.requirement}-${index}`}
-  onClick={() => {
-  if (item.source_quote) {
-    setSelectedRequirement(item.source_quote);
+            ) :
+              (
+                filteredFindings.map((item, index) => (
+                  <article
+                    className={`finding-card finding-${activeFilter.toLowerCase()} ${selectedRequirement?.toLowerCase() === item.source_quote?.toLowerCase()
+                      ? "finding-card-selected"
+                      : ""
+                      }`}
+                    key={`${item.requirement}-${index}`}
+                    onClick={() => {
+                      if (item.source_quote) {
+                        setSelectedRequirement(item.source_quote);
 
-    requestAnimationFrame(() => {
-      document
-        .querySelector(".source-highlight-selected")
-        ?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-    });
-  }
-}}
->
-      <div className="finding-card-heading">
-        <div className="finding-title">
-          <span className="finding-status-icon">
-            <StatusIcon size={15} />
-          </span>
-          <div>
-            <span className="finding-category">
-              {item.status} requirement
-            </span>
-            <h3>{item.requirement}</h3>
-            {editedRequirements.includes(
-  item.source_quote || item.requirement
-) && (
-  <span className="creator-edited-badge">
-    <Pencil size={11} />
-    Creator edited
-  </span>
-)}
+                        requestAnimationFrame(() => {
+                          document
+                            .querySelector(".source-highlight-selected")
+                            ?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "center",
+                            });
+                        });
+                      }
+                    }}
+                  >
+                    <div className="finding-card-heading">
+                      <div className="finding-title">
+                        <span className="finding-status-icon">
+                          <StatusIcon size={15} />
+                        </span>
+                        <div>
+                          <span className="finding-category">
+                            {item.status} requirement
+                          </span>
+                          <h3>{item.requirement}</h3>
+                          {editedRequirements.includes(
+                            item.source_quote || item.requirement
+                          ) && (
+                              <span className="creator-edited-badge">
+                                <Pencil size={11} />
+                                Creator edited
+                              </span>
+                            )}
+                        </div>
+                      </div>
+
+                      <div className="finding-card-actions">
+                        <span className={`priority-tag priority-${item.priority.toLowerCase()}`}>
+                          {item.priority}
+                        </span>
+
+                        <button
+                          type="button"
+                          className="edit-finding-button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+
+                            setEditingRequirement(item);
+                            setEditForm({
+                              requirement: item.requirement,
+                              status: item.status,
+                              reason: item.reason,
+                              priority: item.priority,
+                              clarification_question: item.clarification_question ?? "",
+                            });
+                          }}
+                        >
+                          <Pencil size={13} />
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="finding-reason">{item.reason}</p>
+
+                    {item.source_quote && (
+                      <div className="finding-evidence">
+                        <span className="evidence-label">
+                          <FileText size={12} />
+                          SOURCE EVIDENCE
+                        </span>
+                        <p>“{item.source_quote}”</p>
+                      </div>
+                    )}
+
+                    <div className="finding-footer">
+                      <span className="finding-status-label">
+                        <StatusIcon size={12} />
+                        {item.status}
+                      </span>
+                      <span className="confidence-label">
+                        {Math.round(item.confidence * 100)}% AI confidence
+                      </span>
+                    </div>
+
+                    {item.clarification_question && (
+                      <div className="finding-question">
+                        <strong>
+                          <CircleHelp size={13} />
+                          Clarification needed
+                        </strong>
+                        <p>{item.clarification_question}</p>
+                      </div>
+                    )}
+                  </article>
+                ))
+              )}
           </div>
-        </div>
+          {currentAnalysis.contradictions?.length > 0 && (
+            <section className="contradictions-section">
+              <div className="contradictions-heading">
+                <div>
+                  <span className="eyebrow">NEEDS ATTENTION</span>
+                  <h3>Conflicting requirements</h3>
+                  <p>
+                    These statements may conflict and need clarification
+                    before the project scope is finalised.
+                  </p>
+                </div>
 
-        <div className="finding-card-actions">
-  <span className={`priority-tag priority-${item.priority.toLowerCase()}`}>
-    {item.priority}
-  </span>
+                <span className="contradiction-count">
+                  {currentAnalysis.contradictions.length} found
+                </span>
+              </div>
 
-  <button
-    type="button"
-    className="edit-finding-button"
-    onClick={(event) => {
-      event.stopPropagation();
+              {currentAnalysis.contradictions.map((item, index) => (
+                <article
+                  className="contradiction-card"
+                  key={`${item.requirement_a}-${index}`}
+                >
+                  <div className="contradiction-card-top">
+                    <CircleAlert size={17} />
+                    <strong>Potential contradiction</strong>
 
-      setEditingRequirement(item);
-      setEditForm({
-        requirement: item.requirement,
-        status: item.status,
-        reason: item.reason,
-        priority: item.priority,
-        clarification_question: item.clarification_question ?? "",
-      });
-    }}
-  >
-    <Pencil size={13} />
-    Edit
-  </button>
-</div>
-      </div>
+                    <span
+                      className={`priority-tag priority-${item.priority.toLowerCase()}`}
+                    >
+                      {item.priority}
+                    </span>
+                  </div>
 
-      <p className="finding-reason">{item.reason}</p>
+                  <div className="contradiction-statements">
+                    <div>
+                      <span>STATEMENT A</span>
+                      <p>{item.requirement_a}</p>
+                      {item.source_quote_a && (
+                        <blockquote>“{item.source_quote_a}”</blockquote>
+                      )}
+                    </div>
 
-      {item.source_quote && (
-        <div className="finding-evidence">
-          <span className="evidence-label">
-            <FileText size={12} />
-            SOURCE EVIDENCE
-          </span>
-          <p>“{item.source_quote}”</p>
-        </div>
-      )}
+                    <div>
+                      <span>STATEMENT B</span>
+                      <p>{item.requirement_b}</p>
+                      {item.source_quote_b && (
+                        <blockquote>“{item.source_quote_b}”</blockquote>
+                      )}
+                    </div>
+                  </div>
 
-      <div className="finding-footer">
-        <span className="finding-status-label">
-          <StatusIcon size={12} />
-          {item.status}
-        </span>
-        <span className="confidence-label">
-          {Math.round(item.confidence * 100)}% AI confidence
-        </span>
-      </div>
+                  <div className="contradiction-explanation">
+                    <strong>Why this may conflict</strong>
+                    <p>{item.explanation}</p>
+                  </div>
 
-      {item.clarification_question && (
-        <div className="finding-question">
-          <strong>
-            <CircleHelp size={13} />
-            Clarification needed
-          </strong>
-          <p>{item.clarification_question}</p>
-        </div>
-      )}
-    </article>
-  ))
-)}
-</div>
-</section>
+                  <div className="contradiction-question">
+                    <CircleHelp size={14} />
+                    <div>
+                      <strong>Clarification question</strong>
+                      <p>{item.clarification_question}</p>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
+
+          {currentAnalysis.potential_conflicts?.length > 0 && (
+            <section className="potential-conflicts-section">
+              <div className="contradictions-heading">
+                <div>
+                  <span className="eyebrow">DECISIONS TO REVIEW</span>
+                  <h3>Potential trade-offs</h3>
+                  <p>
+                    These requirements may involve compromises.
+                    Review the impact before finalising the scope.
+                  </p>
+                </div>
+
+                <span className="trade-off-count">
+                  {currentAnalysis.potential_conflicts.length} found
+                </span>
+              </div>
+
+              {currentAnalysis.potential_conflicts.map((item, index) => (
+                <article
+                  className="trade-off-card"
+                  key={`${item.requirement_a}-${index}`}
+                >
+                  <div className="contradiction-card-top">
+                    <Sparkles size={16} />
+                    <strong>Potential trade-off</strong>
+                    <span
+                      className={`priority-tag priority-${item.priority.toLowerCase()}`}
+                    >
+                      {item.priority}
+                    </span>
+                  </div>
+
+                  <div className="trade-off-requirements">
+                    <div>
+                      <span>REQUIREMENT A</span>
+                      <p>{item.requirement_a}</p>
+                    </div>
+
+                    <div>
+                      <span>REQUIREMENT B</span>
+                      <p>{item.requirement_b}</p>
+                    </div>
+                  </div>
+
+                  <div className="contradiction-explanation">
+                    <strong>Possible trade-off</strong>
+                    <p>{item.explanation}</p>
+                  </div>
+
+                  <div className="contradiction-question">
+                    <CircleHelp size={14} />
+                    <div>
+                      <strong>Question to resolve</strong>
+                      <p>{item.clarification_question}</p>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
+        </section>
       </div>
 
       {editingRequirement && (
         <div
           className="edit-modal-overlay"
           onClick={() => {
-  if (!editingRequirement) return;
+            if (!editingRequirement) return;
 
-  const updatedRequirement: Requirement = {
-    ...editingRequirement,
-    requirement: editForm.requirement.trim(),
-    status: editForm.status,
-    reason: editForm.reason.trim(),
-    priority: editForm.priority,
-    clarification_question:
-      editForm.clarification_question.trim() || null,
-  };
+            const updatedRequirement: Requirement = {
+              ...editingRequirement,
+              requirement: editForm.requirement.trim(),
+              status: editForm.status,
+              reason: editForm.reason.trim(),
+              priority: editForm.priority,
+              clarification_question:
+                editForm.clarification_question.trim() || null,
+            };
 
-  setCurrentAnalysis((previous) => ({
-    ...previous,
-    confirmed: previous.confirmed.filter(
-      (item) => item !== editingRequirement
-    ),
-    unclear: previous.unclear.filter(
-      (item) => item !== editingRequirement
-    ),
-    missing: previous.missing.filter(
-      (item) => item !== editingRequirement
-    ),
-    [editForm.status.toLowerCase()]: [
-      ...previous[
-        editForm.status.toLowerCase() as keyof Pick<
-          AnalysisResponse,
-          "confirmed" | "unclear" | "missing"
-        >
-      ],
-      updatedRequirement,
-    ],
-  }));
+            setCurrentAnalysis((previous) => ({
+              ...previous,
+              confirmed: previous.confirmed.filter(
+                (item) => item !== editingRequirement
+              ),
+              unclear: previous.unclear.filter(
+                (item) => item !== editingRequirement
+              ),
+              missing: previous.missing.filter(
+                (item) => item !== editingRequirement
+              ),
+              [editForm.status.toLowerCase()]: [
+                ...previous[
+                editForm.status.toLowerCase() as keyof Pick<
+                  AnalysisResponse,
+                  "confirmed" | "unclear" | "missing"
+                >
+                ],
+                updatedRequirement,
+              ],
+            }));
 
-  setActiveFilter(editForm.status);
-  setSelectedRequirement(editingRequirement.source_quote);
-  setEditingRequirement(null);
-}}
+            setActiveFilter(editForm.status);
+            setSelectedRequirement(editingRequirement.source_quote);
+            setEditingRequirement(null);
+          }}
         >
           <section
             className="edit-modal"
@@ -537,7 +712,17 @@ currentAnalysis,
               <button
                 type="button"
                 className="edit-modal-close"
-                onClick={() => setEditingRequirement(null)}
+                onClick={() => {
+                  if (hasUnsavedChanges) {
+                    const shouldDiscard = window.confirm(
+                      "You have unsaved changes. Are you sure you want to discard them?"
+                    );
+
+                    if (!shouldDiscard) return;
+                  }
+
+                  setEditingRequirement(null);
+                }}
                 aria-label="Close dialog"
               >
                 ×
@@ -638,74 +823,84 @@ currentAnalysis,
               <button
                 type="button"
                 className="edit-cancel-button"
-                onClick={() => setEditingRequirement(null)}
+                onClick={() => {
+                  if (hasUnsavedChanges) {
+                    const shouldDiscard = window.confirm(
+                      "You have unsaved changes. Are you sure you want to discard them?"
+                    );
+
+                    if (!shouldDiscard) return;
+                  }
+
+                  setEditingRequirement(null);
+                }}
               >
                 Cancel
               </button>
 
               <button
-  type="button"
-  className="edit-save-button"
-  disabled={
-    !editForm.requirement.trim() ||
-    !editForm.reason.trim()
-  }
-  onClick={() => {
-    if (!editingRequirement) return;
+                type="button"
+                className="edit-save-button"
+                disabled={
+                  !editForm.requirement.trim() ||
+                  !editForm.reason.trim()
+                }
+                onClick={() => {
+                  if (!editingRequirement) return;
 
-    const updatedRequirement: Requirement = {
-      ...editingRequirement,
-      requirement: editForm.requirement.trim(),
-      status: editForm.status,
-      reason: editForm.reason.trim(),
-      priority: editForm.priority,
-      clarification_question:
-        editForm.clarification_question.trim() || null,
-    };
+                  const updatedRequirement: Requirement = {
+                    ...editingRequirement,
+                    requirement: editForm.requirement.trim(),
+                    status: editForm.status,
+                    reason: editForm.reason.trim(),
+                    priority: editForm.priority,
+                    clarification_question:
+                      editForm.clarification_question.trim() || null,
+                  };
 
-    setCurrentAnalysis((previous) => {
-      const confirmed = previous.confirmed.filter(
-        (item) => item !== editingRequirement
-      );
-      const unclear = previous.unclear.filter(
-        (item) => item !== editingRequirement
-      );
-      const missing = previous.missing.filter(
-        (item) => item !== editingRequirement
-      );
+                  setCurrentAnalysis((previous) => {
+                    const confirmed = previous.confirmed.filter(
+                      (item) => item !== editingRequirement
+                    );
+                    const unclear = previous.unclear.filter(
+                      (item) => item !== editingRequirement
+                    );
+                    const missing = previous.missing.filter(
+                      (item) => item !== editingRequirement
+                    );
 
-      return {
-        ...previous,
-        confirmed:
-          editForm.status === "Confirmed"
-            ? [...confirmed, updatedRequirement]
-            : confirmed,
-        unclear:
-          editForm.status === "Unclear"
-            ? [...unclear, updatedRequirement]
-            : unclear,
-        missing:
-          editForm.status === "Missing"
-            ? [...missing, updatedRequirement]
-            : missing,
-      };
-    });
+                    return {
+                      ...previous,
+                      confirmed:
+                        editForm.status === "Confirmed"
+                          ? [...confirmed, updatedRequirement]
+                          : confirmed,
+                      unclear:
+                        editForm.status === "Unclear"
+                          ? [...unclear, updatedRequirement]
+                          : unclear,
+                      missing:
+                        editForm.status === "Missing"
+                          ? [...missing, updatedRequirement]
+                          : missing,
+                    };
+                  });
 
-    setEditedRequirements((previous) => {
-  const key = editingRequirement.source_quote ||
-    editingRequirement.requirement;
+                  setEditedRequirements((previous) => {
+                    const key = editingRequirement.source_quote ||
+                      editingRequirement.requirement;
 
-  return previous.includes(key)
-    ? previous
-    : [...previous, key];
-});
-    setActiveFilter(editForm.status);
-    setSelectedRequirement(editingRequirement.source_quote);
-    setEditingRequirement(null);
-  }}
->
-  Save changes
-</button>
+                    return previous.includes(key)
+                      ? previous
+                      : [...previous, key];
+                  });
+                  setActiveFilter(editForm.status);
+                  setSelectedRequirement(editingRequirement.source_quote);
+                  setEditingRequirement(null);
+                }}
+              >
+                Save changes
+              </button>
             </div>
           </section>
         </div>
