@@ -135,3 +135,57 @@ class RequirementAnalysis(BaseModel):
         )
 
         return self
+
+
+# ==================================================
+# FREELANCER REQUIREMENT REVIEW SCHEMA
+# ==================================================
+
+class RequirementReviewCreate(BaseModel):
+
+    requirement_category: Literal[
+        "confirmed",
+        "unclear",
+        "missing"
+    ]
+
+    requirement_text: str = Field(
+        min_length=1,
+        max_length=1000
+    )
+
+    reviewed_status: Literal[
+        "Confirmed",
+        "Unclear",
+        "Missing"
+    ]
+
+    reviewed_priority: Literal[
+        "High",
+        "Medium",
+        "Low"
+    ]
+
+    reviewer_note: str | None = Field(
+        default=None,
+        max_length=2000
+    )
+
+    is_reviewed: bool = True
+
+
+    @model_validator(mode="after")
+    def validate_review(self):
+
+        if not self.requirement_text.strip():
+            raise ValueError(
+                "Requirement text cannot be empty."
+            )
+
+        if (
+            self.reviewer_note is not None
+            and not self.reviewer_note.strip()
+        ):
+            self.reviewer_note = None
+
+        return self

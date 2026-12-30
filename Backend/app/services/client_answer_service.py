@@ -54,9 +54,11 @@ def submit_client_answer(
     if isinstance(client_answer, str) and not client_answer.strip():
         raise ValueError("Client answer cannot be empty.")
 
+    if isinstance(client_answer, list) and not client_answer:
+        raise ValueError("Client answer cannot be empty.")
+
     # 3. Read visual discovery information.
     rejected_all = answer_data.get("rejected_all", False)
-
     visual_feedback = answer_data.get("visual_feedback", [])
 
     combination_instructions = answer_data.get(
@@ -128,3 +130,73 @@ def submit_client_answer(
         "followups": followups,
         "total_followups": len(followups)
     }
+
+
+def get_client_answers_for_project(project_id: str) -> list[dict]:
+    """
+    Fetch the latest saved client answer for every question
+    belonging to a project.
+
+    This supports reopening a client discovery session
+    without losing previously submitted answers.
+    """
+
+    # 1. Fetch project questions.
+    questions_response = (
+        supabase.table("project_questions")
+        .select("id, project_id, question_id, status")
+        .eq("project_id", project_id)
+        .execute()
+    )
+
+    questions = questions_response.data or []
+
+    if not questions:
+        return []
+
+    question_ids = [
+        question["id"]
+        for question in questions
+    ]
+
+    # 2. Fetch all saved answers for these questions.
+    answers_response = (
+        supabase.table("client_answers")
+        .select("*")
+        .in_("project_question_id", question_ids)
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    answers = answers_response.data or []
+
+    # 3. Keep only the latest answer for each question.
+    latest_answers = {}
+
+    for saved_answer in answers:
+        question_id = saved_answer.get("project_question_id")
+
+        if question_id and question_id not in latest_answers:
+            latest_answers[question_id] = saved_answer
+
+    # 4. Combine project questions with their latest answers.
+    result = []
+
+    for question in questions:
+        question_id = question["id"]
+        latest_answer = latest_answers.get(question_id)
+
+        result.append({
+            "project_question_id": question_id,
+            "question_id": question.get("question_id"),
+            "status": question.get("status"),
+            "has_answer": latest_answer is not None,
+            "answer": latest_answer.get("answer_text")
+            if latest_answer else None,
+            "answer_data": latest_answer.get("answer_data")
+            if latest_answer else None,
+            "answered_at": latest_answer.get("created_at")
+            if latest_answer else None
+        })
+
+    return result
