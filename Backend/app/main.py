@@ -1,6 +1,9 @@
 
 from fastapi import FastAPI, HTTPException, Query, Depends
+from fastapi import FastAPI, HTTPException, Query, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from io import BytesIO
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from pydantic import BaseModel, Field, model_validator
@@ -11,8 +14,19 @@ from app.database import supabase
 from app.schemas.project import ProjectCreate
 from app.schemas.answers import ClientAnswerCreate
 from app.schemas.analysis import RequirementAnalysis, RequirementReviewCreate
+from app.schemas.requirement_updates import (
+    RequirementUpdateProposalCreate,
+    ClientRequirementConfirmation,
+    RequirementUpdateReview,
+)
 
 from app.services.analysis_service import analyse_requirements
+from app.services.requirement_update_service import (
+    generate_requirement_update_proposal,
+    get_requirement_update_proposals,
+    confirm_requirement_update,
+    review_requirement_update_proposal,
+)
 from app.services.question_bank_service import fetch_question_bank
 
 from app.services.question_matching_service import (
@@ -37,6 +51,9 @@ from app.services.client_approval_service import (
 )
 from app.services.brief_generation_service import (
     generate_and_save_project_brief,
+    get_latest_saved_brief,
+    render_brief_pdf,
+    render_brief_docx,
 )
 from app.services.session_service import (
     create_client_session,
@@ -753,9 +770,17 @@ def fetch_design_samples(
     ),
     project_category: str | None = Query(
         default=None,
-        description="Optional project category filter",
+        description="Exact project category stored in design_samples",
+    ),
+    visual_style: str | None = Query(
+        default=None,
+        description="Exact visual style stored in the tagline column",
     ),
 ):
+    """
+    Fetch active visual presets for the requested domain.
+    Optional category and visual-style filters use exact stored values.
+    """
 
     try:
         supported_domains = {
@@ -783,10 +808,16 @@ def fetch_design_samples(
             .eq("is_active", True)
         )
 
-        if project_category:
+        if project_category and project_category.strip():
             query = query.eq(
                 "project_category",
-                project_category,
+                project_category.strip(),
+            )
+
+        if visual_style and visual_style.strip():
+            query = query.eq(
+                "tagline",
+                visual_style.strip(),
             )
 
         response = (
@@ -801,6 +832,7 @@ def fetch_design_samples(
             "message": "Design samples fetched successfully.",
             "domain": domain,
             "project_category": project_category,
+            "visual_style": visual_style,
             "design_samples": samples,
             "total": len(samples),
         }
@@ -817,6 +849,81 @@ def fetch_design_samples(
         raise HTTPException(
             status_code=500,
             detail="Could not fetch design samples.",
+        )
+
+
+@app.get("/design-samples/filters")
+def fetch_design_sample_filters(
+    domain: str = Query(
+        ...,
+        description="Supported values: Web, Mobile, Branding",
+    ),
+):
+    """
+    Return distinct categories and visual styles available for a domain.
+    This lets the frontend build filters without hardcoding preset names.
+    """
+
+    try:
+        supported_domains = {
+            "Web",
+            "Mobile",
+            "Branding",
+        }
+
+        if domain not in supported_domains:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Unsupported domain. Use Web, Mobile, or Branding."
+                ),
+            )
+
+        response = (
+            supabase.table("design_samples")
+            .select("project_category, tagline")
+            .eq("domain", domain)
+            .eq("is_active", True)
+            .execute()
+        )
+
+        rows = response.data or []
+
+        categories = sorted({
+            row["project_category"].strip()
+            for row in rows
+            if row.get("project_category")
+            and row["project_category"].strip()
+        }, key=str.casefold)
+
+        visual_styles = sorted({
+            row["tagline"].strip()
+            for row in rows
+            if row.get("tagline")
+            and row["tagline"].strip()
+        }, key=str.casefold)
+
+        return {
+            "message": "Design sample filters fetched successfully.",
+            "domain": domain,
+            "categories": categories,
+            "visual_styles": visual_styles,
+            "total_categories": len(categories),
+            "total_visual_styles": len(visual_styles),
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print(
+            "Fetching design sample filters failed:",
+            str(error),
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch design sample filters.",
         )
 
 
@@ -1527,3 +1634,265 @@ def submit_client_brief_approval(
             detail="Could not submit client brief approval.",
         )
 
+# ==================================================
+# 29. GENERATE REQUIREMENT UPDATE PROPOSAL FROM CLIENT ANSWER
+# ==================================================
+
+@app.post(
+    "/projects/{project_id}/requirement-update-proposals"
+)
+def create_requirement_update_proposal(
+    project_id: str,
+    proposal_data: RequirementUpdateProposalCreate,
+):
+    """
+    Interpret a saved client answer and save an AI-proposed requirement update.
+
+    This endpoint creates a proposal only. It does not change the effective
+    project analysis or approve the proposal on behalf of the client or creator.
+    """
+    try:
+        result = generate_requirement_update_proposal(
+            project_id=project_id,
+            client_answer_id=proposal_data.client_answer_id,
+        )
+
+        return {
+            "message": "Requirement update proposal generated successfully.",
+            "project_id": project_id,
+            "proposal": result,
+        }
+    except ValueError as error:
+        message = str(error)
+        status_code = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("Requirement update proposal generation failed:", str(error))
+        raise HTTPException(
+            status_code=502,
+            detail="Could not generate requirement update proposal.",
+        )
+
+
+# ==================================================
+# 30. FETCH REQUIREMENT UPDATE PROPOSALS FOR A PROJECT
+# ==================================================
+
+@app.get(
+    "/projects/{project_id}/requirement-update-proposals"
+)
+def fetch_requirement_update_proposals(project_id: str):
+    """Fetch AI proposals and their client/creator review states."""
+    try:
+        proposals = get_requirement_update_proposals(project_id)
+        return {
+            "message": "Requirement update proposals fetched successfully.",
+            "project_id": project_id,
+            "proposals": proposals,
+            "total": len(proposals),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        print("Fetching requirement update proposals failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch requirement update proposals.",
+        )
+
+
+
+# ==================================================
+# 31. CLIENT CONFIRM OR CORRECT REQUIREMENT PROPOSAL
+# ==================================================
+
+@app.post(
+    "/client-session/requirement-update-proposals/{proposal_id}/confirmation"
+)
+def client_confirm_requirement_update(
+    proposal_id: str,
+    confirmation: ClientRequirementConfirmation,
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        client_session_bearer
+    ),
+):
+    """Record client confirmation/correction using the private session token."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="A Bearer session token is required.",
+        )
+
+    try:
+        session = validate_client_session(credentials.credentials.strip())
+        project_id = session["project_id"]
+        proposal = confirm_requirement_update(
+            project_id=project_id,
+            proposal_id=proposal_id,
+            confirmed=confirmation.confirmed,
+            client_correction=confirmation.client_correction,
+        )
+        return {
+            "message": "Client response to requirement proposal saved.",
+            "project_id": project_id,
+            "proposal": proposal,
+        }
+    except ValueError as error:
+        message = str(error)
+        status_code = 404 if "not found" in message.lower() else 409
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("Client requirement confirmation failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save client requirement confirmation.",
+        )
+
+
+# ==================================================
+# 32. FETCH PROPOSALS FOR THE AUTHORISED CLIENT SESSION
+# ==================================================
+
+@app.get("/client-session/requirement-update-proposals")
+def fetch_client_requirement_update_proposals(
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        client_session_bearer
+    ),
+):
+    """Return requirement proposals belonging to the active client session."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="A Bearer session token is required.",
+        )
+    try:
+        session = validate_client_session(credentials.credentials.strip())
+        project_id = session["project_id"]
+        proposals = get_requirement_update_proposals(project_id)
+        return {
+            "message": "Client requirement update proposals fetched successfully.",
+            "project_id": project_id,
+            "proposals": proposals,
+            "total": len(proposals),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=401, detail=str(error))
+    except Exception as error:
+        print("Fetching client requirement proposals failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch client requirement proposals.",
+        )
+
+
+# ==================================================
+# 33. FREELANCER REVIEWS REQUIREMENT UPDATE PROPOSAL
+# ==================================================
+
+@app.put(
+    "/projects/{project_id}/requirement-update-proposals/{proposal_id}/review"
+)
+def creator_review_requirement_update(
+    project_id: str,
+    proposal_id: str,
+    review: RequirementUpdateReview,
+):
+    """Creator approves, rejects or requests clarification for a proposal."""
+    try:
+        proposal = review_requirement_update_proposal(
+            project_id=project_id,
+            proposal_id=proposal_id,
+            creator_review_status=review.creator_review_status,
+            creator_note=review.creator_note,
+            final_requirement=review.final_requirement,
+        )
+        return {
+            "message": "Creator requirement proposal review saved.",
+            "project_id": project_id,
+            "proposal": proposal,
+        }
+    except ValueError as error:
+        message = str(error)
+        status_code = 404 if "not found" in message.lower() else 409
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("Creator requirement proposal review failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save creator requirement proposal review.",
+        )
+
+
+# ==================================================
+# 34. EXPORT LATEST PROJECT BRIEF AS PDF
+# ==================================================
+
+@app.get("/projects/{project_id}/brief/export/pdf")
+def export_project_brief_pdf(project_id: str):
+    """Download the latest saved project brief as a PDF document."""
+    try:
+        saved_brief = get_latest_saved_brief(project_id)
+        pdf_bytes = render_brief_pdf(saved_brief["brief_content"])
+        project_name = saved_brief.get("project_name") or "BriefReady_Project"
+        safe_name = "".join(
+            char if char.isalnum() or char in ("-", "_") else "_"
+            for char in project_name
+        ).strip("_") or "BriefReady_Project"
+        filename = f"{safe_name}_brief_v{saved_brief['version']}.pdf"
+
+        return StreamingResponse(
+            BytesIO(pdf_bytes),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"'
+            },
+        )
+    except ValueError as error:
+        message = str(error)
+        status_code = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("PDF brief export failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not export project brief as PDF.",
+        )
+
+
+# ==================================================
+# 35. EXPORT LATEST PROJECT BRIEF AS DOCX
+# ==================================================
+
+@app.get("/projects/{project_id}/brief/export/docx")
+def export_project_brief_docx(project_id: str):
+    """Download the latest saved project brief as an editable Word document."""
+    try:
+        saved_brief = get_latest_saved_brief(project_id)
+        docx_bytes = render_brief_docx(saved_brief["brief_content"])
+        project_name = saved_brief.get("project_name") or "BriefReady_Project"
+        safe_name = "".join(
+            char if char.isalnum() or char in ("-", "_") else "_"
+            for char in project_name
+        ).strip("_") or "BriefReady_Project"
+        filename = f"{safe_name}_brief_v{saved_brief['version']}.docx"
+
+        return StreamingResponse(
+            BytesIO(docx_bytes),
+            media_type=(
+                "application/vnd.openxmlformats-officedocument."
+                "wordprocessingml.document"
+            ),
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"'
+            },
+        )
+    except ValueError as error:
+        message = str(error)
+        status_code = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status_code, detail=message)
+    except Exception as error:
+        print("DOCX brief export failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not export project brief as DOCX.",
+        )

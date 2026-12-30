@@ -18,7 +18,7 @@ def fetch_question_bank(domain: str) -> list[dict]:
         supabase
         .table("question_bank")
         .select("*")
-        .eq("domain", domain)
+        .in_("domain", [domain, "Shared"])
         .eq("is_active", True)
         .execute()
     )

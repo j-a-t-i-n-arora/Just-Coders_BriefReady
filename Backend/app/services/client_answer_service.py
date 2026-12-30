@@ -35,8 +35,10 @@ def submit_client_answer(
     # 2. Normalize the incoming answer payload.
     if hasattr(answer, "model_dump"):
         answer_data = answer.model_dump(mode="json")
+
     elif isinstance(answer, dict):
         answer_data = answer
+
     else:
         answer_data = {
             "answer": answer,
@@ -59,6 +61,7 @@ def submit_client_answer(
 
     # 3. Read visual discovery information.
     rejected_all = answer_data.get("rejected_all", False)
+
     visual_feedback = answer_data.get("visual_feedback", [])
 
     combination_instructions = answer_data.get(
@@ -70,6 +73,7 @@ def submit_client_answer(
     # 4. Prepare answer text for the existing text column.
     if isinstance(client_answer, str):
         answer_text = client_answer
+
     else:
         answer_text = json.dumps(
             client_answer,
@@ -123,6 +127,7 @@ def submit_client_answer(
 
     # 8. Return saved answer and any eligible follow-ups.
     return {
+        "client_answer_id": answer_response.data[0]["id"],
         "project_question_id": project_question_id,
         "answer_saved": True,
         "rejected_all": rejected_all,
@@ -187,6 +192,7 @@ def get_client_answers_for_project(project_id: str) -> list[dict]:
         latest_answer = latest_answers.get(question_id)
 
         result.append({
+            "client_answer_id": latest_answer.get("id") if latest_answer else None,
             "project_question_id": question_id,
             "question_id": question.get("question_id"),
             "status": question.get("status"),

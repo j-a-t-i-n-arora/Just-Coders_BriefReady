@@ -362,6 +362,21 @@ ORIGINAL CLIENT REQUEST:
 ADDITIONAL CONTEXT:
 {additional_context or "None provided."}
 
+DOMAIN-SPECIFIC DISCOVERY LENS:
+- Web: ask about pages/navigation, responsive layouts, CMS/content,
+  forms, accessibility, SEO, performance, hosting and integrations
+  only when relevant to this project.
+- Mobile: ask about iOS/Android targets, device compatibility,
+  app navigation, offline use, notifications, permissions,
+  authentication and distribution only when relevant.
+- Branding: ask about audience/positioning, brand personality,
+  logo and identity assets, colour/typography, brand guidelines,
+  and where the identity will be applied only when relevant.
+- Other: stay within the client's stated context.
+
+Do not turn these examples into assumptions or ask irrelevant questions.
+Prefer the highest-impact unanswered decisions.
+
 REQUIREMENT ANALYSIS:
 {json.dumps(analysis, ensure_ascii=False)}
 
