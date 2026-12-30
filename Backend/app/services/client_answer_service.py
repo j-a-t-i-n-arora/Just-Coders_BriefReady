@@ -11,8 +11,10 @@ def submit_client_answer(
     answer: Any
 ) -> dict:
     """
-    Save a client's answer and retrieve relevant
-    client-facing follow-up questions.
+    Save the complete client discovery response.
+
+    Follow-up questions are fetched only when the client
+    explicitly rejects all visual options.
     """
 
     # 1. Find the project question.
@@ -28,43 +30,101 @@ def submit_client_answer(
         raise ValueError("Project question not found.")
 
     project_question = project_question_response.data[0]
-    parent_question_id = project_question["question_id"]
+    parent_question_id = project_question.get("question_id")
 
-    # 2. Save the client's answer.
-    answer_text = (
-        answer if isinstance(answer, str)
-        else json.dumps(answer, ensure_ascii=False)
+    # 2. Normalize the incoming answer payload.
+    if hasattr(answer, "model_dump"):
+        answer_data = answer.model_dump(mode="json")
+    elif isinstance(answer, dict):
+        answer_data = answer
+    else:
+        answer_data = {
+            "answer": answer,
+            "visual_feedback": [],
+            "rejected_all": False,
+            "combination_instructions": None,
+            "confirmed": False
+        }
+
+    client_answer = answer_data.get("answer")
+
+    if client_answer is None:
+        raise ValueError("Client answer cannot be empty.")
+
+    if isinstance(client_answer, str) and not client_answer.strip():
+        raise ValueError("Client answer cannot be empty.")
+
+    # 3. Read visual discovery information.
+    rejected_all = answer_data.get("rejected_all", False)
+
+    visual_feedback = answer_data.get("visual_feedback", [])
+
+    combination_instructions = answer_data.get(
+        "combination_instructions"
     )
 
-    supabase.table("client_answers").insert({
-        "project_question_id": project_question_id,
-        "answer_text": answer_text,
-        "answer_data": answer
-    }).execute()
+    confirmed = answer_data.get("confirmed", False)
 
-    # 3. Mark the main project question as answered.
+    # 4. Prepare answer text for the existing text column.
+    if isinstance(client_answer, str):
+        answer_text = client_answer
+    else:
+        answer_text = json.dumps(
+            client_answer,
+            ensure_ascii=False
+        )
+
+    # 5. Save the complete response in answer_data JSONB.
+    save_data = {
+        "answer": client_answer,
+        "visual_feedback": visual_feedback,
+        "rejected_all": rejected_all,
+        "combination_instructions": combination_instructions,
+        "confirmed": confirmed
+    }
+
+    answer_response = (
+        supabase.table("client_answers")
+        .insert({
+            "project_question_id": project_question_id,
+            "answer_text": answer_text,
+            "answer_data": save_data
+        })
+        .execute()
+    )
+
+    if not answer_response.data:
+        raise ValueError("Client answer could not be saved.")
+
+    # 6. Mark the main project question as answered.
     supabase.table("project_questions").update({
         "status": "Answered"
     }).eq("id", project_question_id).execute()
 
-    # 4. Fetch active follow-up questions linked to this parent.
-    followup_response = (
-        supabase.table("question_bank")
-        .select("*")
-        .eq("parent_question_id", parent_question_id)
-        .eq("is_active", True)
-        .execute()
-    )
+    followups = []
 
-    # 5. Select follow-ups based on the client's answer.
-    followups = get_client_followups(
-        parent_answer=answer,
-        followup_questions=followup_response.data or []
-    )
+    # 7. Fetch follow-ups ONLY when all visual options are rejected.
+    if rejected_all and parent_question_id:
 
+        followup_response = (
+            supabase.table("question_bank")
+            .select("*")
+            .eq("parent_question_id", parent_question_id)
+            .eq("is_active", True)
+            .execute()
+        )
+
+        followups = get_client_followups(
+            parent_answer="reject_all",
+            followup_questions=followup_response.data or []
+        )
+
+    # 8. Return saved answer and any eligible follow-ups.
     return {
         "project_question_id": project_question_id,
         "answer_saved": True,
+        "rejected_all": rejected_all,
+        "visual_feedback_saved": len(visual_feedback),
         "followups": followups,
         "total_followups": len(followups)
     }
