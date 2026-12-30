@@ -6,6 +6,7 @@ from app.database import supabase
 
 from app.schemas.project import ProjectCreate
 from app.schemas.answers import ClientAnswerCreate
+from app.schemas.analysis import RequirementAnalysis, RequirementReviewCreate
 
 from app.services.analysis_service import analyse_requirements
 from app.services.question_bank_service import fetch_question_bank
@@ -13,7 +14,11 @@ from app.services.question_bank_service import fetch_question_bank
 from app.services.question_matching_service import (
     generate_complete_question_list,
 )
-
+from app.services.requirement_review_service import (
+    save_requirement_review,
+    get_project_requirement_reviews,
+    save_creator_edited_analysis,
+)
 from app.services.client_answer_service import submit_client_answer
 
 from app.services.project_question_service import (
@@ -884,7 +889,6 @@ def update_project_status(
 ):
 
     try:
-        # Validate requested status
         if status not in ALLOWED_PROJECT_STATUSES:
             raise HTTPException(
                 status_code=400,
@@ -894,7 +898,6 @@ def update_project_status(
                 ),
             )
 
-        # Check whether project exists
         existing_project = (
             supabase.table("projects")
             .select("id")
@@ -909,7 +912,6 @@ def update_project_status(
                 detail="Project not found.",
             )
 
-        # Update project status
         response = (
             supabase.table("projects")
             .update({"status": status})
@@ -941,4 +943,123 @@ def update_project_status(
         raise HTTPException(
             status_code=500,
             detail="Could not update project status.",
+        )
+
+
+# ==================================================
+# 18. SAVE FREELANCER REQUIREMENT REVIEW
+# ==================================================
+
+@app.put("/projects/{project_id}/requirement-reviews")
+def create_or_update_requirement_review(
+    project_id: str,
+    review_data: RequirementReviewCreate,
+):
+    """
+    Save or update a freelancer's review of an AI-generated
+    requirement.
+
+    Original AI status and priority remain unchanged.
+    Freelancer decisions are stored separately.
+    """
+
+    try:
+        result = save_requirement_review(
+            project_id=project_id,
+            review_data=review_data,
+        )
+
+        return {
+            "message": "Requirement review saved successfully.",
+            "project_id": project_id,
+            "review": result,
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        )
+
+    except Exception as error:
+        print(
+            "Saving requirement review failed:",
+            str(error),
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save requirement review.",
+        )
+# ==================================================
+# 19. FETCH FREELANCER REQUIREMENT REVIEWS
+# ==================================================
+
+@app.get("/projects/{project_id}/requirement-reviews")
+def fetch_requirement_reviews(project_id: str):
+    """
+    Fetch AI requirements together with freelancer review decisions.
+    """
+
+    try:
+        result = get_project_requirement_reviews(
+            project_id=project_id
+        )
+
+        return {
+            "message": "Requirement reviews fetched successfully.",
+            **result,
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        )
+
+    except Exception as error:
+        print(
+            "Fetching requirement reviews failed:",
+            str(error),
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not fetch requirement reviews.",
+        )
+
+# ==================================================
+# 20. SAVE CREATOR-EDITED REQUIREMENT ANALYSIS
+# ==================================================
+
+@app.patch("/projects/{project_id}/analysis")
+def update_creator_edited_analysis(
+    project_id: str,
+    analysis_data: RequirementAnalysis,
+):
+    """Save creator edits separately without changing original client evidence."""
+    try:
+        saved_analysis = save_creator_edited_analysis(
+            project_id=project_id,
+            analysis_data=analysis_data,
+        )
+
+        return {
+            "message": "Creator-edited analysis saved successfully.",
+            "project_id": project_id,
+            "analysis_data": saved_analysis["analysis_data"],
+            "is_creator_edited": True,
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=404 if str(error) == "Project not found." else 422,
+            detail=str(error),
+        )
+
+    except Exception as error:
+        print("Creator-edited analysis update failed:", str(error))
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save creator-edited analysis.",
         )
