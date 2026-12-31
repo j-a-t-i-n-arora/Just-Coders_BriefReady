@@ -171,12 +171,12 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "https://just-coders-brief-ready.vercel.app",
     ],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 # Swagger security scheme for private client discovery sessions.
 client_session_bearer = HTTPBearer(auto_error=False)
 
