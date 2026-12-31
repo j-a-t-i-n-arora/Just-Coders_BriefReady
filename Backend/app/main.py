@@ -20,7 +20,10 @@ from app.schemas.requirement_updates import (
     RequirementUpdateReview,
 )
 
-from app.services.analysis_service import analyse_requirements
+from app.services.analysis_service import (
+    analyse_requirements,
+    detect_project_domain,
+)
 from app.services.requirement_update_service import (
     generate_requirement_update_proposal,
     get_requirement_update_proposals,
@@ -209,11 +212,21 @@ def health_check():
 @app.post("/projects")
 def create_project(project: ProjectCreate):
     try:
+        final_domain = project.domain
+
+        # Automatically detect domain when frontend sends Other
+        if final_domain == "Other":
+            final_domain = detect_project_domain(
+                project_name=project.project_name,
+                original_request=project.original_request,
+                additional_context=project.additional_context,
+            )
+
         project_data = {
             "project_name": project.project_name,
             "original_request": project.original_request,
             "additional_context": project.additional_context,
-            "domain": project.domain,
+            "domain": final_domain,
         }
 
         response = (

@@ -2,15 +2,18 @@
 import {
     createClientSession,
     revokeClientSession,
+    fetchProjectQuestions,
+    updateQuestionSelection,
 } from "../services/analysisService";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
     ArrowLeft,
     ArrowRight,
     Check,
     Clipboard,
     Copy,
+    Eye,
     FileQuestion,
     Sparkles,
 } from "lucide-react";
@@ -27,11 +30,12 @@ interface ReviewProject {
 }
 
 interface ReviewQuestion {
+    id: string;
     question: string;
     requirement: string;
     priority: "High" | "Medium" | "Low";
+    isSelected: boolean;
 }
-
 export default function ReviewQuestionsPage() {
     const location = useLocation();
     const navigate = useNavigate();
@@ -39,63 +43,79 @@ export default function ReviewQuestionsPage() {
 
     const [copied, setCopied] = useState(false);
 
-    const questions = useMemo(() => {
-        if (!project?.analysis) return [];
+    const [questions, setQuestions] = useState<ReviewQuestion[]>([]);
+    const [selectedQuestions, setSelectedQuestions] = useState<number[]>([]);
+    const [isLoadingQuestions, setIsLoadingQuestions] = useState(true);
+    const [questionError, setQuestionError] = useState("");
 
-        const generated: ReviewQuestion[] = [];
+    useEffect(() => {
+        if (!project?.projectId) {
+            setIsLoadingQuestions(false);
+            return;
+        }
 
-        const requirements = [
-            ...project.analysis.unclear,
-            ...project.analysis.missing,
-        ];
+        let isActive = true;
 
-        requirements.forEach((item) => {
-            if (item.clarification_question?.trim()) {
-                generated.push({
-                    question: item.clarification_question,
-                    requirement: item.requirement,
-                    priority: item.priority,
-                });
+        const loadQuestions = async () => {
+            try {
+                setIsLoadingQuestions(true);
+                setQuestionError("");
+
+                const result = await fetchProjectQuestions(project.projectId);
+
+                const mappedQuestions: ReviewQuestion[] =
+                    result.questions.map((item) => {
+                        const details =
+                            item.custom_question_data ?? item.question_bank;
+
+                        return {
+                            id: item.id,
+                            question:
+                                details?.client_question ??
+                                details?.freelancer_question ??
+                                "Question details unavailable",
+                            requirement:
+                                details?.category ??
+                                details?.reason ??
+                                "Project requirement",
+                            priority: item.priority,
+                            isSelected: item.is_selected,
+                        };
+                    });
+
+                if (isActive) {
+                    setQuestions(mappedQuestions);
+
+                    setSelectedQuestions(
+                        mappedQuestions
+                            .map((item, index) =>
+                                item.isSelected ? index : -1
+                            )
+                            .filter((index) => index !== -1)
+                    );
+                }
+            } catch (error) {
+                if (isActive) {
+                    setQuestionError(
+                        error instanceof Error
+                            ? error.message
+                            : "Unable to load questions."
+                    );
+                }
+            } finally {
+                if (isActive) {
+                    setIsLoadingQuestions(false);
+                }
             }
-        });
+        };
 
-        project.analysis.contradictions.forEach((item) => {
-            if (item.clarification_question?.trim()) {
-                generated.push({
-                    question: item.clarification_question,
-                    requirement: `${item.requirement_a} / ${item.requirement_b}`,
-                    priority: item.priority,
-                });
-            }
-        });
+        loadQuestions();
 
-        project.analysis.potential_conflicts.forEach((item) => {
-            if (item.clarification_question?.trim()) {
-                generated.push({
-                    question: item.clarification_question,
-                    requirement: `${item.requirement_a} / ${item.requirement_b}`,
-                    priority: item.priority,
-                });
-            }
-        });
+        return () => {
+            isActive = false;
+        };
+    }, [project?.projectId]);
 
-        const unique = generated.filter(
-            (item, index, array) =>
-                array.findIndex(
-                    (question) => question.question === item.question
-                ) === index
-        );
-
-        const priorityOrder = { High: 0, Medium: 1, Low: 2 };
-
-        return unique.sort(
-            (a, b) => priorityOrder[a.priority] - priorityOrder[b.priority]
-        );
-    }, [project]);
-
-    const [selectedQuestions, setSelectedQuestions] = useState<number[]>(
-        () => questions.map((_, index) => index)
-    );
 
     const [sessionModalOpen, setSessionModalOpen] = useState(false);
 
@@ -110,14 +130,33 @@ export default function ReviewQuestionsPage() {
 
     const [sessionLinkCopied, setSessionLinkCopied] = useState(false);
 
-    const toggleQuestion = (index: number) => {
-        setSelectedQuestions((previous) =>
-            previous.includes(index)
-                ? previous.filter((item) => item !== index)
-                : [...previous, index]
-        );
-    };
+    const toggleQuestion = async (index: number) => {
+        const question = questions[index];
 
+        if (!question) return;
+
+        const isCurrentlySelected = selectedQuestions.includes(index);
+        const newSelection = !isCurrentlySelected;
+
+        try {
+            setQuestionError("");
+
+            await updateQuestionSelection(question.id, newSelection);
+            console.log("Question selection saved:", question.id, newSelection);
+
+            setSelectedQuestions((previous) =>
+                newSelection
+                    ? [...previous, index]
+                    : previous.filter((item) => item !== index)
+            );
+        } catch (error) {
+            setQuestionError(
+                error instanceof Error
+                    ? error.message
+                    : "Unable to update question selection."
+            );
+        }
+    };
     const clearSelection = () => {
         setSelectedQuestions([]);
     };
@@ -320,7 +359,15 @@ export default function ReviewQuestionsPage() {
                     </button>
                 </div>
 
-                {questions.length === 0 ? (
+                {isLoadingQuestions ? (
+                    <div className="review-no-questions">
+                        <p>Loading questions...</p>
+                    </div>
+                ) : questionError ? (
+                    <div className="review-no-questions">
+                        <p>{questionError}</p>
+                    </div>
+                ) : questions.length === 0 ? (
                     <div className="review-no-questions">
                         <FileQuestion size={25} />
                         <h3>No clarification questions found</h3>
@@ -502,6 +549,22 @@ export default function ReviewQuestionsPage() {
                                 >
                                     Revoke Session
                                 </button>
+
+                                <button
+                                    type="button"
+                                    className="private-session-preview-button"
+                                    onClick={() => {
+                                        navigate(
+                                            `/guided-discovery?token=${encodeURIComponent(
+                                                createdSession.accessToken
+                                            )}`
+                                        );
+                                    }}
+                                >
+                                    <Eye size={16} />
+                                    Preview as Client
+                                </button>
+
                             </div>
                         ) : (
                             <div className="private-session-notice">

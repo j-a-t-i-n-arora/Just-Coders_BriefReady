@@ -177,7 +177,98 @@ priority and confidence.
 Return only valid JSON matching the requested schema.
 """
 
+def detect_project_domain(
+    project_name: str,
+    original_request: str,
+    additional_context: str | None = None,
+) -> str:
 
+    prompt = f"""
+Identify the primary domain of this project.
+
+Project: {project_name}
+Request: {original_request}
+Additional Context: {additional_context or "None"}
+
+Choose exactly one:
+Web, Mobile, Branding, Other.
+
+Web = websites, portfolios, web applications.
+Mobile = Android, iOS, mobile applications.
+Branding = logos, brand identity, branding.
+Other = unrelated or genuinely ambiguous projects.
+
+Return only JSON:
+{{"domain": "Web"}}
+"""
+
+    # Gemini
+    try:
+        if gemini_client:
+            response = gemini_client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                    max_output_tokens=100,
+                ),
+            )
+
+            result = json.loads(response.text or "{}")
+            domain = result.get("domain")
+
+            if domain in {"Web", "Mobile", "Branding", "Other"}:
+                return domain
+
+    except Exception as error:
+        print("Gemini domain detection failed:", error)
+
+    # Groq
+    try:
+        if groq_client:
+            response = groq_client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+                max_completion_tokens=100,
+            )
+
+            result = json.loads(
+                response.choices[0].message.content or "{}"
+            )
+            domain = result.get("domain")
+
+            if domain in {"Web", "Mobile", "Branding", "Other"}:
+                return domain
+
+    except Exception as error:
+        print("Groq domain detection failed:", error)
+
+    # OpenRouter
+    try:
+        if openrouter_client:
+            response = openrouter_client.chat.completions.create(
+                model=OPENROUTER_MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+                max_tokens=100,
+            )
+
+            result = json.loads(
+                response.choices[0].message.content or "{}"
+            )
+            domain = result.get("domain")
+
+            if domain in {"Web", "Mobile", "Branding", "Other"}:
+                return domain
+
+    except Exception as error:
+        print("OpenRouter domain detection failed:", error)
+
+    return "Other"
 # ==================================================
 # 4. BUILD USER PROMPT
 # ==================================================

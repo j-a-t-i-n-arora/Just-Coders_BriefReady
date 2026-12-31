@@ -1,5 +1,5 @@
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   ArrowLeft,
@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import {
   updateProjectAnalysis,
+  fetchSavedRequirementReviews,
+  convertSavedReviewsToAnalysis,
   type AnalysisResponse,
   type Requirement,
 } from "../services/analysisService";
@@ -28,6 +30,7 @@ interface AnalysisPageState {
 }
 
 type StatusFilter = "Confirmed" | "Unclear" | "Missing";
+
 
 
 
@@ -52,6 +55,18 @@ function renderHighlightedRequest(
         item.status.toLowerCase()
       );
     }
+  });
+
+  // Add both source statements from every contradiction
+  analysis.contradictions.forEach((item) => {
+    [item.source_quote_a, item.source_quote_b].forEach((quote) => {
+      if (quote?.trim()) {
+        quoteStatuses.set(
+          quote.toLowerCase(),
+          "contradiction"
+        );
+      }
+    });
   });
 
   const quotes = [...quoteStatuses.keys()].sort(
@@ -108,7 +123,51 @@ function renderHighlightedRequest(
 export default function AnalysisPage() {
   const location = useLocation();
   const project = location.state as AnalysisPageState | null;
+  const projectId = project?.projectId;
+  const [savedAnalysis, setSavedAnalysis] =
+    useState<AnalysisResponse | null>(project?.analysis ?? null);
+
+  const [currentAnalysis, setCurrentAnalysis] =
+    useState<AnalysisResponse | null>(project?.analysis ?? null);
+
+  const [isLoadingSavedAnalysis, setIsLoadingSavedAnalysis] = useState(false);
+  const [savedAnalysisError, setSavedAnalysisError] = useState("");
+
   const sourcePanelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!projectId || savedAnalysis) return;
+
+    let isActive = true;
+
+    setIsLoadingSavedAnalysis(true);
+    setSavedAnalysisError("");
+
+    fetchSavedRequirementReviews(projectId)
+      .then((result) => {
+        if (isActive) {
+          const convertedAnalysis = convertSavedReviewsToAnalysis(result);
+          setSavedAnalysis(convertedAnalysis);
+          setCurrentAnalysis(convertedAnalysis);
+        }
+      })
+      .catch((error) => {
+        if (isActive) {
+          setSavedAnalysisError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load saved analysis."
+          );
+        }
+      })
+      .finally(() => {
+        if (isActive) setIsLoadingSavedAnalysis(false);
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [projectId, savedAnalysis]);
 
   const [activeFilter, setActiveFilter] =
     useState<StatusFilter>("Confirmed");
@@ -143,20 +202,26 @@ export default function AnalysisPage() {
   const [priorityFilter, setPriorityFilter] =
     useState<"All" | "High" | "Medium" | "Low">("All");
 
-  if (!project?.analysis) {
+  if (isLoadingSavedAnalysis) {
     return (
       <section className="analysis-empty">
-        <h1>No analysis available</h1>
-        <p>Start a new project to analyse a client request.</p>
-        <Link to="/new-project">Create a new project</Link>
+        <h1>Loading project analysis...</h1>
       </section>
     );
   }
 
-  const { analysis } = project;
-
-  const [currentAnalysis, setCurrentAnalysis] =
-    useState<AnalysisResponse>(analysis);
+  if (!project || savedAnalysisError || !savedAnalysis || !currentAnalysis) {
+    return (
+      <section className="analysis-empty">
+        <h1>{savedAnalysisError ? "Unable to load analysis" : "No analysis available"}</h1>
+        <p>
+          {savedAnalysisError ||
+            "Start a new project to analyse a client request."}
+        </p>
+        <Link to="/projects">Back to projects</Link>
+      </section>
+    );
+  }
 
   const confirmedCount = currentAnalysis.confirmed.length;
   const unclearCount = currentAnalysis.unclear.length;
@@ -674,27 +739,31 @@ export default function AnalysisPage() {
                 editForm.clarification_question.trim() || null,
             };
 
-            setCurrentAnalysis((previous) => ({
-              ...previous,
-              confirmed: previous.confirmed.filter(
-                (item) => item !== editingRequirement
-              ),
-              unclear: previous.unclear.filter(
-                (item) => item !== editingRequirement
-              ),
-              missing: previous.missing.filter(
-                (item) => item !== editingRequirement
-              ),
-              [editForm.status.toLowerCase()]: [
-                ...previous[
-                editForm.status.toLowerCase() as keyof Pick<
-                  AnalysisResponse,
-                  "confirmed" | "unclear" | "missing"
-                >
+            setCurrentAnalysis((previous) => {
+              if (!previous) return previous;
+
+              return {
+                ...previous,
+                confirmed: previous.confirmed.filter(
+                  (item) => item !== editingRequirement
+                ),
+                unclear: previous.unclear.filter(
+                  (item) => item !== editingRequirement
+                ),
+                missing: previous.missing.filter(
+                  (item) => item !== editingRequirement
+                ),
+                [editForm.status.toLowerCase()]: [
+                  ...previous[
+                  editForm.status.toLowerCase() as keyof Pick<
+                    AnalysisResponse,
+                    "confirmed" | "unclear" | "missing"
+                  >
+                  ],
+                  updatedRequirement,
                 ],
-                updatedRequirement,
-              ],
-            }));
+              };
+            });
 
             setActiveFilter(editForm.status);
             setSelectedRequirement(editingRequirement.source_quote);

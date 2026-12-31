@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import {
-  analyseProject,
   createProject,
   type AnalysisDomain,
+  analyseAndMatchProject,
 } from "../services/analysisService";
 import {
   ArrowLeft,
@@ -27,66 +27,67 @@ export default function NewProjectPage() {
   const [error, setError] = useState("");
 
 
-async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-  event.preventDefault();
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
 
-  if (projectName.trim().length < 3 || projectName.trim().length > 100) {
-    setError("Project name must be between 3 and 100 characters.");
-    return;
-  }
+    if (projectName.trim().length < 3 || projectName.trim().length > 100) {
+      setError("Project name must be between 3 and 100 characters.");
+      return;
+    }
 
-  if (clientRequest.trim().length < 20 || clientRequest.trim().length > 5000) {
-    setError("The original request must be between 20 and 5,000 characters.");
-    return;
-  }
+    if (clientRequest.trim().length < 20 || clientRequest.trim().length > 5000) {
+      setError("The original request must be between 20 and 5,000 characters.");
+      return;
+    }
 
-  if (additionalContext.trim().length > 3000) {
-    setError("Additional context cannot exceed 3,000 characters.");
-    return;
-  }
+    if (additionalContext.trim().length > 3000) {
+      setError("Additional context cannot exceed 3,000 characters.");
+      return;
+    }
 
-  setError("");
-  setIsSubmitting(true);
+    setError("");
+    setIsSubmitting(true);
 
-  const domainMap: Record<string, AnalysisDomain> = {
-    auto: "Other",
-    web: "Web",
-    mobile: "Mobile",
-    branding: "Branding",
-  };
+    const domainMap: Record<string, AnalysisDomain> = {
+      auto: "Other",
+      web: "Web",
+      mobile: "Mobile",
+      branding: "Branding",
+    };
 
-  try {
-    const projectData = {
-  project_name: projectName.trim(),
-  original_request: clientRequest.trim(),
-  additional_context: additionalContext.trim(),
-  domain: domainMap[domain] ?? "Other",
-};
-
-const createdProject = await createProject(projectData);
-
-const result = await analyseProject(projectData);
-
-    navigate("/analysis", {
-      state: {
-        projectName: projectName.trim(),
-        projectId: createdProject.project.id,
-        clientRequest: clientRequest.trim(),
-        additionalContext: additionalContext.trim(),
+    try {
+      const projectData = {
+        project_name: projectName.trim(),
+        original_request: clientRequest.trim(),
+        additional_context: additionalContext.trim(),
         domain: domainMap[domain] ?? "Other",
-        analysis: result,
-      },
-    });
-  } catch (err) {
-    setError(
-      err instanceof Error
-        ? err.message
-        : "Something went wrong while analysing the request."
-    );
-  } finally {
-    setIsSubmitting(false);
+      };
+
+      const createdProject = await createProject(projectData);
+
+      const result = await analyseAndMatchProject(
+        createdProject.project.id
+      );
+      navigate("/analysis", {
+        state: {
+          projectName: projectName.trim(),
+          projectId: createdProject.project.id,
+          clientRequest: clientRequest.trim(),
+          additionalContext: additionalContext.trim(),
+          domain: createdProject.project.domain,
+          analysis: result,
+        },
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while analysing the request."
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   }
-}
 
   return (
     <div className="new-project-page">
@@ -219,13 +220,13 @@ const result = await analyseProject(projectData);
             </div>
 
             <button
-                className="intake-submit-button"
-                type="submit"
-                disabled={isSubmitting}
-                >
-                <Sparkles size={16} />
-                {isSubmitting ? "Analysing request..." : "Analyse request"}
-                {!isSubmitting && <ArrowRight size={16} />}
+              className="intake-submit-button"
+              type="submit"
+              disabled={isSubmitting}
+            >
+              <Sparkles size={16} />
+              {isSubmitting ? "Analysing request..." : "Analyse request"}
+              {!isSubmitting && <ArrowRight size={16} />}
             </button>
           </div>
         </form>
