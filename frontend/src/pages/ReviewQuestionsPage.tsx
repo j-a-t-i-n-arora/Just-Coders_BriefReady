@@ -130,40 +130,83 @@ export default function ReviewQuestionsPage() {
 
     const [sessionLinkCopied, setSessionLinkCopied] = useState(false);
 
-    const toggleQuestion = async (index: number) => {
-        const question = questions[index];
+    
+const toggleQuestion = async (index: number) => {
+    const question = questions[index];
+    if (!question) return;
 
-        if (!question) return;
+    const isCurrentlySelected = selectedQuestions.includes(index);
+    const newSelection = !isCurrentlySelected;
 
-        const isCurrentlySelected = selectedQuestions.includes(index);
-        const newSelection = !isCurrentlySelected;
+    try {
+        setQuestionError("");
 
-        try {
-            setQuestionError("");
+        await updateQuestionSelection(question.id, newSelection);
 
-            await updateQuestionSelection(question.id, newSelection);
-            console.log("Question selection saved:", question.id, newSelection);
+        setSelectedQuestions((previous) =>
+            newSelection
+                ? [...previous, index]
+                : previous.filter((item) => item !== index)
+        );
 
-            setSelectedQuestions((previous) =>
-                newSelection
-                    ? [...previous, index]
-                    : previous.filter((item) => item !== index)
-            );
-        } catch (error) {
-            setQuestionError(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to update question selection."
-            );
-        }
-    };
-    const clearSelection = () => {
+        console.log("Question selection saved:", question.id, newSelection);
+    } catch (error) {
+        setQuestionError(
+            error instanceof Error
+                ? error.message
+                : "Unable to update question selection."
+        );
+    }
+};
+
+const clearSelection = async () => {
+    try {
+        setQuestionError("");
+
+        const selectedIndexes = [...selectedQuestions];
+
+        await Promise.all(
+            selectedIndexes.map((index) =>
+                updateQuestionSelection(questions[index].id, false)
+            )
+        );
+
         setSelectedQuestions([]);
-    };
+        console.log("All questions deselected successfully.");
+    } catch (error) {
+        setQuestionError(
+            error instanceof Error
+                ? error.message
+                : "Unable to clear question selection."
+        );
+    }
+};
 
-    const selectAllQuestions = () => {
+const selectAllQuestions = async () => {
+    try {
+        setQuestionError("");
+
+        const unselectedQuestions = questions.filter(
+            (_, index) => !selectedQuestions.includes(index)
+        );
+
+        await Promise.all(
+            unselectedQuestions.map((question) =>
+                updateQuestionSelection(question.id, true)
+            )
+        );
+
         setSelectedQuestions(questions.map((_, index) => index));
-    };
+        console.log("All questions selected successfully.");
+    } catch (error) {
+        setQuestionError(
+            error instanceof Error
+                ? error.message
+                : "Unable to select all questions."
+        );
+    }
+};
+
 
     const handleCreateSession = async () => {
         if (!project?.projectId || selectedQuestions.length === 0) {
